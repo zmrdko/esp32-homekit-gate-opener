@@ -1,0 +1,5 @@
+# Local tool settings and build output
+.claude/
+build/
+*.elf
+*.map
