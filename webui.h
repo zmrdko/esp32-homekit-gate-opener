@@ -469,7 +469,8 @@ function renderFast() {
 
   var a = (open * 84).toFixed(1);
   $('wl').setAttribute('transform', 'rotate(' + a + ' 36 28)');
-  $('wr').setAttribute('transform', 'rotate(-' + a + ' 264 28)');
+  // One wing: only the left leaf moves
+  $('wr').setAttribute('transform', 'rotate(-' + (d.wing ? '0' : a) + ' 264 28)');
 
   text('sig', st.pulsing ? 'Pulsing' : (st.level === 'HIGH' ? 'High' : 'Low'));
   text('sig2', st.pulsing ? 'gate is moving' : 'steady for ' + dur(st.levelAge + dt));

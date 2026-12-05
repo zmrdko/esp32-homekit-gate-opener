@@ -238,7 +238,10 @@ struct GarageDoor : Service::GarageDoorOpener {
       diagEvent(wantOpen ? "Open requested" : "Close requested",
                 sensed == DOOR_STOPPED ? "Apple Home, gate was stopped" :
                 "Apple Home");
-      startGoal(wanted, false);
+      // With one wing open the step-by-step input opens the other wing, so
+      // closing is first tried on the AUX input; the request is then followed
+      // up pulse by pulse as usual, whatever the gate does.
+      startGoal(wanted, !wantOpen && oneWing && sensed == DOOR_OPEN);
     }
     return true;
   }
@@ -436,14 +439,22 @@ struct GarageDoor : Service::GarageDoorOpener {
 
     if (pulseClass == DOOR_OPENING) {
       const char *detail;
-      if (prev == DOOR_CLOSING) detail = own ? "by Apple Home" : "re-opened by remote or safety sensor";
+      // With one wing open, a pulse opens the other wing as well (measured)
+      bool secondWing = prev == DOOR_OPEN && oneWing;
+      if (secondWing) oneWing = false;
+      if (prev == DOOR_CLOSING) {
+        // Closing straight into opening: no pulse from here does that
+        own = false;
+        detail = "re-opened by remote or safety sensor";
+      } else if (secondWing) detail = own ? "second wing, by Apple Home" : "second wing, by remote control";
       else if (prev == DOOR_STOPPED) detail = own ? "continued by Apple Home" : "continued by remote control";
       else if (oneWing && own) detail = "one wing, by Apple Home";
       else detail = own ? "by Apple Home" : "by remote control";
       diagLog("Source: %s (%s)", own ? "APPLE HOME" : "REMOTE", detail);
       setSensed(DOOR_OPENING, detail);
+      if (secondWing) pos = 0.1f;   // the estimate follows the wing that is further from open
       // A continued movement is not a new opening
-      if (prev != DOOR_STOPPED) statsCountOpening(own ? SRC_HOME : SRC_REMOTE);
+      if (prev != DOOR_STOPPED && !secondWing) statsCountOpening(own ? SRC_HOME : SRC_REMOTE);
     } else if (prev == DOOR_OPENING) {
       // Opening, then closing without a stop in between: no command does
       // that; the motors reverse like this when they meet an obstacle.
