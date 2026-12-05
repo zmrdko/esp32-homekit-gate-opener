@@ -7,6 +7,50 @@
 - A connection from the gate controller's status output to one ESP32 input
 - A power supply for the ESP32
 
+## The gate controller
+
+The gate this was built for uses a **Nice Moon MC424** control unit (circuit board
+marked `MCA2`), a 24 V unit for two swing-gate motors such as Wingo or Toona.
+
+Official manual: [Nice MC424, instructions and warnings for installation and use (PDF)](https://www.niceforyou.com/sites/default/files/upload/manuals/ist280r01.4858.pdf).
+The English part is at the start of the document. An older unit may differ in
+details from the current manual.
+
+Terminals that matter here, as listed in the manual:
+
+| Terminal | Name | Function |
+|---|---|---|
+| 6–7 | Open gate indicator (SCA) | Status output, 24 V, max 5 W. Can be programmed as an electric lock output instead |
+| 11 | Common | Common for all inputs (+24 V). With the "Everything in stand by" function, terminal 8 is the common |
+| 15 | STEP BY STEP | Normally-open input, cyclical: Open → Stop → Close → Stop |
+| 16 | AUX | Normally-open input with a programmable function |
+
+The AUX input can be programmed to one of: partial open type 1 (factory setting),
+partial open type 2, open only, close only, photo 2, or disabled. This project
+uses it as **open only**.
+
+Other settings of the unit that affect what the firmware sees:
+
+- **Pause time** before automatic closing: 5, 10, 20, 40 or 80 seconds. This gate
+  is set to 40 s.
+- **"Condominium" function**: when on, every command becomes an opening that
+  cannot be interrupted. Off by default.
+- **Proportional gate open indicator**: when on, the status output changes its
+  flashing with the position of the leaves instead of flashing at two fixed
+  rates. The firmware needs this **off**.
+- **Radio receiver channels**: 1 step-by-step, 2 AUX, 3 open only, 4 close only.
+  A remote on channel 1 therefore stops a moving gate.
+
+The manual requires that inputs are driven by electromechanical, potential-free
+contacts; transistor-type outputs are not allowed. A relay contact meets that.
+
+### Closing from HomeKit
+
+The firmware cannot close the gate, because the AUX input it drives only opens.
+The controller could do it: a second relay on the STEP BY STEP input (terminal 15),
+pulsed only while the gate is fully open, would start a closing. This is not
+implemented.
+
 ## Pins
 
 | GPIO | Direction | Use |
@@ -20,8 +64,9 @@ The pins are defined at the top of `homespan_garaz.ino`.
 
 ## The "open" input
 
-The relay contact goes to an input of the gate controller that opens the gate.
-On the gate this was built for, that input behaves like this:
+The relay contact goes to an input of the gate controller that opens the gate:
+on the MC424, the AUX input (terminal 16) programmed as "open only", switched
+against the common terminal. Measured on this gate, that input behaves like this:
 
 | Gate is | A pulse does |
 |---|---|
@@ -39,8 +84,10 @@ pulses), this logic does not fit as it is.
 
 ## The status signal
 
-The firmware reads one digital signal from the gate controller, the kind normally
-used for a gate status lamp. On the gate this was built for:
+The firmware reads one digital signal from the gate controller: the open gate
+indicator (SCA) output, meant for a status lamp. The manual describes it as off
+when closed, flashing slowly while opening, flashing quickly while closing, and
+steadily on when open. Measured at the ESP32 pin on this gate:
 
 | Signal | Meaning |
 |---|---|

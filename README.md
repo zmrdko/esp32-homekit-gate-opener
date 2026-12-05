@@ -5,9 +5,10 @@ A HomeKit garage door accessory for a motorised gate, built on an ESP32 with
 reports what the gate is really doing by reading the controller's status signal, and
 serves a status page with a usage dashboard, history and diagnostics.
 
-It was written for a Nice swing gate whose auxiliary input can only **open** the gate
-(closing is done by the gate's own timer), and the logic is built on timings measured
-on that gate. Other gates will need the pulse lengths adjusted; see
+It was written for a swing gate with a
+[Nice Moon MC424](https://www.niceforyou.com/sites/default/files/upload/manuals/ist280r01.4858.pdf)
+control unit, driven through an input that can only **open** the gate (closing is
+done by the gate's own timer), and the logic is built on timings measured on that gate. Other gates will need the pulse lengths adjusted; see
 [How it works](docs/how-it-works.md).
 
 <p>
@@ -68,7 +69,7 @@ Step-by-step instructions, including prebuilt firmware and updates over Wi-Fi, a
 | Document | Contents |
 |---|---|
 | [Setup](docs/setup.md) | Building, flashing, Wi-Fi, pairing, OTA updates, security |
-| [Hardware](docs/hardware.md) | Pins, wiring, the gate signal |
+| [Hardware](docs/hardware.md) | The gate controller and its manual, pins, wiring, the gate signal |
 | [How it works](docs/how-it-works.md) | Door logic, source detection, warnings, tuning constants |
 | [Web interface](docs/web-interface.md) | Page sections, JSON API, files stored in flash |
 
