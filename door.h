@@ -87,6 +87,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   float pos = 0;                     // position at the start of the current state, 0 closed .. 1 open
   bool fullTravel = false;           // the current movement started from an end position
   bool oneWing = false;              // the gate was opened with one wing only
+  int lastDir = DOOR_OPENING;        // direction of the last movement: the next pulse reverses it
 
   // Request being carried out: pulses are sent one at a time, each followed
   // by a look at what the gate does, until it does what was asked.
@@ -222,6 +223,11 @@ struct GarageDoor : Service::GarageDoorOpener {
 
     if (goal == wanted) {
       diagLog("HomeKit: %s requested again - already working on it", wantOpen ? "open" : "close");
+    } else if (sensed == (wantOpen ? DOOR_CLOSING : DOOR_OPENING)) {
+      // Like the step-by-step button itself: a tap on a moving gate stops it
+      diagLog("HomeKit: tapped while %s - stop", doorStateName(sensed));
+      diagEvent("Stop requested", "Apple Home");
+      startGoal(GOAL_STOP, false);
     } else if (wantOpen ? (sensed == DOOR_OPEN || sensed == DOOR_OPENING)
                         : (sensed == DOOR_CLOSED || sensed == DOOR_CLOSING)) {
       diagLog("HomeKit: %s requested, gate already %s - no pulse", wantOpen ? "open" : "close",
@@ -231,21 +237,10 @@ struct GarageDoor : Service::GarageDoorOpener {
       diagLog("HomeKit: %s requested while %s", wantOpen ? "open" : "close", doorStateName(sensed));
       diagEvent(wantOpen ? "Open requested" : "Close requested",
                 sensed == DOOR_STOPPED ? "Apple Home, gate was stopped" :
-                moving(sensed) ? "Apple Home, gate was moving" : "Apple Home");
+                "Apple Home");
       startGoal(wanted, false);
     }
     return true;
-  }
-
-  // "Stop gate" tile
-  void requestStop() {
-    if (!moving(sensed)) {
-      diagLog("HomeKit: stop requested, gate is %s - no pulse", doorStateName(sensed));
-      return;
-    }
-    diagLog("HomeKit: stop requested while %s", doorStateName(sensed));
-    diagEvent("Stop requested", "Apple Home");
-    startGoal(GOAL_STOP, false);
   }
 
   // "One wing" tile. The AUX input opens one wing only from fully closed.
@@ -359,8 +354,10 @@ struct GarageDoor : Service::GarageDoorOpener {
       currentDoorState->setVal(shown);
       stateSince = millis();
     }
-    // A stopped gate shows the target "open", so that a tap closes it
+    // A stopped gate shows the target its last movement had, so the next tap
+    // asks for the opposite - which is what the next pulse does anyway.
     int target = (shown == DOOR_CLOSED || shown == DOOR_CLOSING) ? TARGET_CLOSED : TARGET_OPEN;
+    if (shown == DOOR_STOPPED) target = lastDir == DOOR_CLOSING ? TARGET_CLOSED : TARGET_OPEN;
     if (targetDoorState->getVal() != target) targetDoorState->setVal(target);
   }
 
@@ -499,6 +496,7 @@ struct GarageDoor : Service::GarageDoorOpener {
 
     sensed = state;
     sensedChangedAt = now;
+    if (moving(state)) lastDir = state;
     // A movement that starts from rest began with the first edge of its burst
     sensedSince = (moving(state) && !moving(prev)) ? burstStart : now;
 

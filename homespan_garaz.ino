@@ -131,9 +131,8 @@ void setup() {
     // Add the garage door service
     garageDoor = new GarageDoor(RELAY_PIN, RELAY2_PIN, SENSOR_PIN);
 
-    // Extra tiles: stop a moving gate, open one wing
-    new GateTile(garageDoor, TILE_STOP, "Stop gate");
-    new GateTile(garageDoor, TILE_ONE_WING, "One wing");
+    // Extra tile: open one wing
+    new GateTile(garageDoor, "One wing");
 
   // Sensor diagnostics (pin is configured by GarageDoor above)
   diagDoorJsonFn = doorStatusJson;
