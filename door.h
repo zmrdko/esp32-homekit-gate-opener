@@ -469,7 +469,7 @@ struct GarageDoor : Service::GarageDoorOpener {
         setSensed(DOOR_CLOSED, "signal back to HIGH after opening pulses", false);
       } else if ((sensed == DOOR_OPEN || sensed == DOOR_STOPPED) && !standbyNoted) {
         standbyNoted = true;
-        diagLog("Signal went HIGH without closing pulses - controller stand-by, gate still %s",
+        diagLog("Signal off (controller stand-by), gate still %s",
                 doorStateName(sensed));
       }
     }
@@ -529,11 +529,13 @@ struct GarageDoor : Service::GarageDoorOpener {
       else if (prev == DOOR_STOPPED) detail = own ? "continued by Apple Home" : "continued by remote control";
       else if (oneWing && own) detail = "one wing, by Apple Home";
       else detail = own ? "by Apple Home" : "by remote control";
-      diagLog("Source: %s (%s)", own ? "APPLE HOME" : "REMOTE", detail);
+      // A continued movement or a re-opening while closing (photocell, remote)
+      // is not a new opening and is not counted
+      bool counted = prev != DOOR_STOPPED && prev != DOOR_CLOSING && !secondWing;
+      if (counted) diagLog("Source: %s (%s)", own ? "APPLE HOME" : "REMOTE", detail);
       setSensed(DOOR_OPENING, detail);
       if (secondWing) pos = 0.1f;   // the estimate follows the wing that is further from open
-      // A continued movement is not a new opening
-      if (prev != DOOR_STOPPED && !secondWing) statsCountOpening(own ? SRC_HOME : SRC_REMOTE);
+      if (counted) statsCountOpening(own ? SRC_HOME : SRC_REMOTE);
     } else if (prev == DOOR_OPENING) {
       // Opening, then closing without a stop in between: no command does
       // that; the motors reverse like this when they meet an obstacle.

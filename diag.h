@@ -157,6 +157,7 @@ static char diagClassify(const char *title, const char *detail) {
       !strcmp(title, "Auto-close timer restarted")) return 'h';
   if (!strcmp(title, "Opening") || !strcmp(title, "Closing") || !strcmp(title, "Stopped")) {
     if (strstr(detail, "Apple Home")) return 'h';
+    if (strstr(detail, "re-opened")) return 'm';   // remote or photocell, not known which
     if (strstr(detail, "remote")) return 'r';
   }
   return 'm';
