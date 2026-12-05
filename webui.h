@@ -450,13 +450,13 @@ function renderFast() {
     }
     if (d.wing) detail += (detail ? ' - ' : '') + 'one wing';
   } else if (s === 'OPENING') {
-    var p0 = d.pos || 0, needO = (1 - p0) * d.tOpen;
-    open = Math.min(.97, p0 + age / d.tOpen); prog = open;
+    var p0 = d.pos || 0, needO = d.need || (1 - p0) * d.tOpen;
+    open = Math.min(.97, p0 + (1 - p0) * age / needO); prog = open;
     detail = age < needO ? 'About ' + Math.ceil(needO - age) + ' s left' : 'Almost open';
     if (d.wing) detail += ' - one wing';
   } else if (s === 'CLOSING') {
-    var p1 = d.pos == null ? 1 : d.pos, needC = p1 * d.tClose;
-    open = Math.max(.03, p1 - age / d.tClose); prog = 1 - open;
+    var p1 = d.pos == null ? 1 : d.pos, needC = d.need || p1 * d.tClose;
+    open = Math.max(.03, p1 * (1 - age / needC)); prog = Math.min(.97, age / needC);
     detail = age < needC ? 'About ' + Math.ceil(needC - age) + ' s left' : 'Almost closed';
   } else if (s === 'STOPPED') {
     open = d.pos || .5; prog = open;

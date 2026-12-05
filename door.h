@@ -53,6 +53,12 @@ enum { GOAL_NONE = 0, GOAL_OPEN = 1, GOAL_CLOSE = 2, GOAL_STOP = 3 };
 #define GATE_WING_SECONDS        19.6   // opening of one wing
 #define GATE_CLOSE_SECONDS       37.5   // full closing
 #define GATE_AUTOCLOSE_SECONDS   37.2   // reported open -> starts closing
+
+// Closing from a partly open position takes far longer than its share of a
+// full closing. Measured: 29 s from about 20 % open, 34 s from about 75 %,
+// 37.5 s from fully open. As a fraction of the full closing time:
+#define CLOSE_PART_BASE   0.71f
+#define CLOSE_PART_SLOPE  0.29f
 #define GATE_AUTOCLOSE_PULSE_S   37.2   // kept for the web page
 
 struct GarageDoor : Service::GarageDoorOpener {
@@ -175,6 +181,20 @@ struct GarageDoor : Service::GarageDoorOpener {
     diagLog("Initial state: %s (sensor %s%s)", doorStateName(sensed), level == HIGH ? "HIGH" : "LOW",
             wasStopped ? ", was stopped before the restart" : "");
     diagAmendRestart(sensed == DOOR_CLOSED ? ", gate closed" : sensed == DOOR_OPEN ? ", gate open" : ", gate stopped");
+  }
+
+  // Expected duration of a closing that starts at position "from"
+  static float closeSeconds(float from, float full) {
+    if (from >= 0.99f) return full;
+    return full * (CLOSE_PART_BASE + CLOSE_PART_SLOPE * from);
+  }
+
+  // Expected duration of the movement shown right now, 0 when at rest
+  float moveSeconds(float fullOpen, float fullClose) {
+    int shown = currentDoorState->getVal();
+    if (shown == DOOR_OPENING) return (1 - pos) * (oneWing ? GATE_WING_SECONDS : fullOpen);
+    if (shown == DOOR_CLOSING) return closeSeconds(pos, fullClose);
+    return 0;
   }
 
   static bool moving(int state) { return state == DOOR_OPENING || state == DOOR_CLOSING; }
@@ -540,7 +560,7 @@ struct GarageDoor : Service::GarageDoorOpener {
 
     // Position estimate
     if (prev == DOOR_OPENING) pos += moved / (oneWing ? GATE_WING_SECONDS : GATE_OPEN_SECONDS);
-    if (prev == DOOR_CLOSING) pos -= moved / GATE_CLOSE_SECONDS;
+    if (prev == DOOR_CLOSING) pos *= 1 - moved / closeSeconds(pos, GATE_CLOSE_SECONDS);
     if (pos > 0.97f) pos = 0.97f;
     if (pos < 0.03f) pos = 0.03f;
     if (state == DOOR_OPEN) pos = 1;
