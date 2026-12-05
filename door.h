@@ -126,8 +126,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   }
 
   void setWarning(int kind, const char *title, const char *detail) {
-    warning = kind;
-    if (!obstructionDetected->getVal()) obstructionDetected->setVal(true);
+    warning = kind;   // publish() raises "obstruction detected"
     diagLog("WARNING: %s (%s)", title, detail);
     diagEvent(title, detail);
   }
@@ -135,7 +134,6 @@ struct GarageDoor : Service::GarageDoorOpener {
   void clearWarning() {
     if (warning == WARN_NONE) return;
     warning = WARN_NONE;
-    if (obstructionDetected->getVal()) obstructionDetected->setVal(false);
     diagLog("Warning cleared");
   }
 
@@ -437,6 +435,11 @@ struct GarageDoor : Service::GarageDoorOpener {
     // asks for the opposite - which is what the next pulse does anyway.
     int target = (shown == DOOR_CLOSED || shown == DOOR_CLOSING) ? TARGET_CLOSED : TARGET_OPEN;
     if (shown == DOOR_STOPPED) target = lastDir == DOOR_CLOSING ? TARGET_CLOSED : TARGET_OPEN;
+
+    // The Home app has no wording for a stopped door and shows it as open,
+    // so a gate standing partway is flagged as "obstructed", like a warning.
+    bool obstructed = warning != WARN_NONE || sensed == DOOR_STOPPED;
+    if (obstructionDetected->getVal() != obstructed) obstructionDetected->setVal(obstructed);
     if (targetDoorState->getVal() != target) targetDoorState->setVal(target);
   }
 
