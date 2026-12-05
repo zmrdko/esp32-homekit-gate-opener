@@ -51,8 +51,9 @@ Both are handled by HomeSpan:
 3. In the Home app, add an accessory and enter the setup code. Unless you changed
    it with the `S` command, it is HomeSpan's default, `466-37-726`.
 
-The accessory shows up as "Nice Garage Door Opener". The network host name is
-`MyGarage2`. Both are set in `homeSpan.begin(...)` in the sketch.
+The accessory shows up as "Nice Garage Door Opener" with two tiles: the garage
+door and a switch named "One wing". The network host name is `MyGarage2`. The
+names are set in `homeSpan.begin(...)` and where the accessory is defined in the sketch.
 
 See the [HomeSpan documentation](https://github.com/HomeSpan/HomeSpan/blob/master/docs/CLI.md)
 for all serial commands.
@@ -99,7 +100,8 @@ Things to know:
   (`homespan-ota`), and anyone on the network could upload firmware. Type `O` in
   the Serial Monitor to set a new one; it is stored on the device.
 - **The status page has no login.** It is read-only for that reason: it shows
-  status and history but cannot move the gate. Keep the device on a trusted
+  status and history but cannot move the gate. Anyone on the network can read
+  when the gate was used, add marker lines to the log and clear it. Keep the device on a trusted
   network and do not expose port 8080 to the internet.
 - The clock is fetched from `pool.ntp.org` and `time.google.com`. Nothing else is
   sent outside the local network by this firmware.

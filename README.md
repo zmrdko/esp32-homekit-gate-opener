@@ -1,14 +1,16 @@
 # ESP32 HomeKit Gate Opener
 
 A HomeKit garage door accessory for a motorised gate, built on an ESP32 with
-[HomeSpan](https://github.com/HomeSpan/HomeSpan). It opens the gate from Apple Home,
-reports what the gate is really doing by reading the controller's status signal, and
-serves a status page with a usage dashboard, history and diagnostics.
+[HomeSpan](https://github.com/HomeSpan/HomeSpan). It opens, stops and closes the gate
+from Apple Home, opens a single wing for pedestrians, reports what the gate is really
+doing by reading the controller's status signal, and serves a status page with a usage
+dashboard, history and diagnostics.
 
 It was written for a swing gate with a
 [Nice Moon MC424](https://www.niceforyou.com/sites/default/files/upload/manuals/ist280r01.4858.pdf)
-control unit, driven through an input that can only **open** the gate (closing is
-done by the gate's own timer), and the logic is built on timings measured on that gate. Other gates will need the pulse lengths adjusted; see
+control unit, driven through its **step-by-step** input (open / stop / close on
+successive pulses) and its AUX input (one wing). The logic is built on timings and
+behaviour measured on that gate. Other gates will need the pulse lengths adjusted; see
 [How it works](docs/how-it-works.md).
 
 <p>
@@ -22,12 +24,17 @@ done by the gate's own timer), and the logic is built on timings measured on tha
 ## Features
 
 **HomeKit**
-- Appears in Apple Home as a garage door: Open, Opening, Closed, Closing.
-- Shows *Opening* the moment you tap, then verifies it against the gate's real signal.
-  If the gate does not respond within 5 seconds, the state goes back to what the sensor shows.
-- A tap on an already open gate restarts the gate's auto-close timer, keeping it open longer.
-- Raises *Obstruction detected* when the gate reverses while opening, or stays open
-  for more than 5 minutes.
+- Appears in Apple Home as a garage door: Open, Opening, Closed, Closing, Stopped.
+- The tile works like the gate's own step-by-step button: a tap opens or closes the
+  gate, and a tap while it is moving stops it.
+- A second tile, *One wing*, opens one leaf only, and stops or closes the gate the same way.
+- Shows *Opening* or *Closing* the moment you tap, then verifies it against the gate's
+  real signal. If the gate does not respond within 5 seconds, the state goes back to
+  what the sensor shows.
+- Recognises movements started with the gate's remote control, including a stop partway.
+- A gate left stopped partway is closed automatically after 5 minutes.
+- Raises *Obstruction detected* while the gate stands stopped partway, when it reverses
+  while opening, or when it stays open for more than 5 minutes.
 
 **Status page** (`http://<device-ip>:8080/`)
 - Live gate state with countdown, based on travel times measured on the gate itself.
@@ -47,7 +54,8 @@ done by the gate's own timer), and the logic is built on timings measured on tha
 ## Hardware
 
 - ESP32 development board (4 MB flash)
-- A relay (or other isolated output) on GPIO 27, wired to the gate controller's *open* input
+- A relay on GPIO 27, wired to the gate controller's *step-by-step* input
+- A second relay on GPIO 26, wired to the controller's *AUX* input (one wing)
 - The gate controller's status output on GPIO 25
 
 Details and the signal the firmware expects are in [Hardware](docs/hardware.md).
@@ -79,6 +87,7 @@ Step-by-step instructions, including prebuilt firmware and updates over Wi-Fi, a
 |---|---|
 | `homespan_garaz.ino` | Sketch: HomeSpan setup, accessory definition |
 | `door.h` | Door logic (the HomeKit garage door service) |
+| `tiles.h` | The *One wing* tile |
 | `diag.h` | Signal capture, log, history, flash storage, web server |
 | `stats.h` | Usage counters and measured travel times |
 | `webui.h` | The status page (one self-contained HTML document) |
@@ -89,6 +98,7 @@ The folder must be named `homespan_garaz` for the Arduino IDE to open the sketch
 
 ## Safety
 
-This controls a motorised gate. The firmware only pulses the controller's *open*
-input; all safety functions (photocells, obstacle detection, auto-close) stay with
-the gate controller and must work without this device.
+This controls a motorised gate, and it can close it, including automatically when
+the gate was left stopped partway with nobody watching. The firmware only pulses the
+controller's command inputs, as a push button would; all safety functions (photocells,
+obstacle detection) stay with the gate controller and must work without this device.

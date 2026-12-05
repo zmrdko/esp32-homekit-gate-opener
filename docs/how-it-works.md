@@ -1,8 +1,13 @@
 # How it works
 
-The door logic lives in `door.h`. It has one output (a relay pulse that opens the
-gate) and one input (the gate's status signal), and it turns those into the HomeKit
-garage door states.
+The door logic lives in `door.h`. It has two outputs (a relay on the controller's
+step-by-step input and a relay on its AUX input) and one input (the gate's status
+signal), and it turns those into the HomeKit garage door states.
+
+The step-by-step input does not take commands like "open" or "close". Each pulse
+means "next step", and what that step is depends on what the gate is doing. So the
+logic has to know the real state of the gate before it sends anything, and it has
+to watch what each pulse did.
 
 ## Reading the gate signal
 
@@ -19,53 +24,120 @@ and each pulse is classified strictly:
 Start-up and reversal pulses have other lengths on this gate, which is why only
 the two known lengths count.
 
-- **At rest**: no edge for 1.5 s. Steady HIGH is *Closed*, steady LOW is *Open*.
-- **Starting to move**: a closed gate can only start opening and an open gate can
-  only start closing, so one matching pulse is enough.
-- **Changing direction**: two matching pulses in a row are required.
+How many matching pulses in a row are needed before a movement is believed:
 
-## Opening from Apple Home
+| Situation | Pulses |
+|---|---|
+| closed gate opens after a pulse from this device | 1 |
+| closed gate opens with no pulse from this device | 3 |
+| open gate starts closing | 1 |
+| stopped gate starts moving | 1 |
+| anything else (a change of direction) | 2 |
 
-1. An *Open* request on a closed or closing gate pulses the relay and immediately
-   reports *Opening* to HomeKit.
-2. For the next 5 seconds the request is being verified. Two consecutive 419 ms
-   pulses confirm it. Closing pulses are ignored during this window, because a gate
-   that is being re-opened still sends them for a moment.
-3. If nothing confirms the opening, the state returns to what the sensor shows
-   (*Closed* if the gate never moved) and the history gets an
-   "Opening not verified" entry.
+An opening nobody here asked for needs three, because the controller also flashes
+the signal twice when it leaves its programming mode.
 
-A second request within 5 seconds of a relay pulse is ignored, because the Home
-app can send the same request twice.
+## At rest: open, closed or stopped
 
-## Close requests and taps on an open gate
+The gate is at rest when there has been no edge for 1.5 s.
 
-The gate's input cannot close it, so:
+| Level | Before | Result |
+|---|---|---|
+| LOW | opening, and the estimated position reached the end | *Open* |
+| LOW | opening, but it ended early | *Stopped* |
+| LOW | closing | *Stopped* (a closing never ends with the "open" level otherwise) |
+| HIGH | closing | *Closed* |
+| HIGH | opening | *Closed*; the "opening" was a blip of the signal |
+| HIGH | open or stopped | no change: the controller went into stand-by |
 
-- A tap on an **open** gate, whichever way the Home app phrases it, pulses the relay.
-  On this gate that restarts the auto-close timer, so the gate stays open longer.
-- A *Close* request in any other state does nothing. The gate closes on its own timer.
+The last row matters. About a minute after the last movement the controller
+switches its status output off, and the signal then reads like a closed gate. The
+logic believes "closed" only after real closing pulses. A stopped gate is also
+stored in flash, so that a restart does not turn it into a closed one.
 
-In both cases the target state shown in the Home app is put back to match what the
-gate is really doing, so the tile never shows "Closing…" for a gate that is not closing.
+Whether an opening ended early is decided from the position estimate: an opening
+that got at least 85 % of the way counts as complete (97 % if this device sent a
+pulse during the movement, since that pulse was a stop).
 
-## Who opened the gate
+## Position estimate
 
-Each opening is attributed to a source:
+The position (0 closed, 1 open) is tracked from how long each movement lasted:
+
+- Opening is linear: 21.5 s for the full travel, 19.6 s for one wing.
+- Closing is not. From fully open it takes 37.5 s, but after only 2 s of opening
+  it still takes about 17 s. The model is
+  `full * (1 - exp(-position * 6.5))`, fitted to measurements on this gate.
+
+The estimate feeds the open/stopped decision above and the countdown and drawing
+on the status page.
+
+## Requests from Apple Home
+
+The garage door tile behaves like the step-by-step button:
+
+| Gate is | A tap does |
+|---|---|
+| closed | opens |
+| open | closes |
+| moving | stops |
+| stopped | moves opposite to the last movement, which is what the tile then offers |
+
+A request is carried out one pulse at a time:
+
+1. Send a pulse and report *Opening* or *Closing* to HomeKit.
+2. Wait until the gate's state changes, plus 0.4 s to let it settle.
+3. If the gate now does what was asked, the request is done. If not, send the next
+   pulse. At most four pulses per request.
+4. If the gate shows no reaction within 5 seconds, the request is dropped and the
+   history gets a "Gate did not respond" entry. There is no second try: the gate
+   may only be slow, and another step-by-step pulse would then stop it.
+
+A tap that arrives before the gate has reacted to the previous one is remembered
+and sent as a stop as soon as the gate moves. A repeated identical request is
+ignored, because the Home app can send the same request twice.
+
+### The One wing tile
+
+A second tile, a switch that turns itself off after a second, pulses the AUX input.
+From a closed gate that opens one leaf. In every other state the controller treats
+AUX like step-by-step, so the tile stops a moving gate and closes or re-opens a
+resting one.
+
+With one leaf open, a step-by-step pulse would open the other leaf. A close request
+from the main tile therefore sends its first pulse to AUX in that case.
+
+### Stopped gates
+
+The Home app has no wording for the *Stopped* state on its tile and shows "Open"
+(CarPlay shows "Stopped"). To make it visible, the firmware sets *Obstruction
+detected* while the gate stands stopped partway.
+
+A stopped gate never closes by itself; the controller's auto-close timer only runs
+after a complete opening. After 5 minutes stopped the firmware sends one close
+request ("Closing automatically" in the history). If the gate is still stopped a
+minute after that, a "Still open" warning is raised.
+
+## Who moved the gate
 
 | Source | How it is recognised |
 |---|---|
-| Apple Home | the device pulsed the relay and the opening was confirmed |
-| Remote control | opening pulses appear with no relay pulse from the device in the 15 s before |
+| Apple Home | a request is being carried out, or the device pulsed a relay in the 15 s before |
+| Remote control | the movement appears with no pulse from the device |
+| By itself, auto-close | the gate starts closing after at least 30 s fully open, with no pulse from the device |
 
 "Apple Home" covers everything that arrives through HomeKit: any member of the
-home, Siri and automations. HomeKit does not tell the accessory who it was.
+home, Siri, CarPlay and automations. HomeKit does not tell the accessory who it was.
 
-A gate that re-opens while closing, without a request from Apple Home, is recorded
-as "re-opened by remote or safety sensor". A remote press and a tripped photocell
-produce the same signal and cannot be told apart.
+Stops are attributed the same way: "by Apple Home, while opening" or "by remote
+control, while closing".
 
-A remote press on an already open gate is invisible to the device.
+A gate that re-opens while closing, without a stop in between, is recorded as
+"re-opened by remote or safety sensor". A tripped photocell does this, and so does
+a remote press if the controller's Condominium function is on; the signal is the
+same. It is not counted as an opening.
+
+Only new openings of a closed gate are counted in the statistics; continuing a
+stopped gate or opening the second leaf is not.
 
 ## Warnings
 
@@ -74,17 +146,15 @@ and adds a red history entry.
 
 | Warning | Raised when | Cleared when |
 |---|---|---|
-| Reversed while opening | the gate was confirmed opening and starts closing without having been open; the motors do this when they meet an obstacle | the gate is closed |
-| Still open | the gate has been open for 5 minutes, counted from when it opened or from the last relay pulse; a blocked photocell keeps the gate from closing | the gate starts closing |
-
-Repeated remote presses that keep the gate open for more than 5 minutes also
-trigger "Still open".
+| Reversed while opening | the gate goes from opening straight to closing; no command does that, the motors do it when they meet an obstacle | the gate is closed |
+| Still open | the gate has been open for 5 minutes (a blocked photocell keeps it from closing), or stopped for 6 minutes although the automatic close was sent | the gate moves |
+| Gate did not respond | a pulse was sent and the signal did not change within 5 seconds (history entry only) | |
 
 ## Measured travel times
 
-Each movement from one end position to the other is timed. The moving average is
-stored and used for the countdown on the status page. Partial movements, such as
-a re-open halfway, are not counted.
+Each undisturbed movement of both leaves from one end position to the other is
+timed. The moving average is stored and used for the countdown on the status page.
+Partial movements, stopped movements and one-wing movements are not counted.
 
 ## Diagnostics
 
@@ -105,11 +175,19 @@ All in `door.h`:
 | `CLOSE_PULSE_MS` | 210 | Pulse length while closing |
 | `PULSE_TOL_MS` | 20 | Accepted deviation from those lengths |
 | `STEADY_MS` | 1500 | No edge for this long means the gate is at rest |
-| `COMMAND_GRACE_MS` | 5000 | Verification window after an open request |
-| `RELAY_PULSE_MS` | 200 | Length of the relay pulse |
-| `SOURCE_WINDOW_MS` | 15000 | An opening this soon after a relay pulse is attributed to Apple Home |
+| `COMMAND_GRACE_MS` | 5000 | Time the gate gets to react to a pulse |
+| `SETTLE_MS` | 400 | Pause after the gate reacted, before the next pulse |
+| `MAX_GOAL_PULSES` | 4 | Most pulses one request may send |
+| `RELAY_PULSE_MS` | 200 | Length of a relay pulse |
+| `SOURCE_WINDOW_MS` | 15000 | A movement this soon after a relay pulse is attributed to Apple Home |
+| `REMOTE_OPEN_PULSES` | 3 | Opening pulses needed to believe an opening nobody here asked for |
+| `FULL_OPEN_POS` | 0.85 | An opening that got this far counts as complete |
+| `AUTOCLOSE_MIN_S` | 30 | Closing after at least this long open is the gate's own timer |
 | `STUCK_OPEN_MS` | 300000 | Open this long raises "Still open" |
-| `GATE_OPEN_SECONDS` etc. | measured | Defaults for the page's countdown until real travel times are measured |
+| `AUTO_CLOSE_STOPPED_MS` | 300000 | Stopped this long: the device closes the gate |
+| `AUTO_CLOSE_WARN_MS` | 60000 | Still stopped this long after that raises "Still open" |
+| `CLOSE_PART_RATE` | 6.5 | Shape of the closing-time model |
+| `GATE_OPEN_SECONDS` etc. | measured | Travel times for the position estimate, and defaults for the page's countdown |
 
 `STEADY_MS` must be longer than the longest gap the gate produces while moving
 (930 ms on this gate).

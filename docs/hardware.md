@@ -3,7 +3,7 @@
 ## Parts
 
 - ESP32 development board with 4 MB flash (built and tested as "ESP32 Dev Module")
-- A relay module, or another isolated switching output, to pulse the gate controller's input
+- Two relays (a 2-channel relay module) to pulse the gate controller's inputs
 - A connection from the gate controller's status output to one ESP32 input
 - A power supply for the ESP32
 
@@ -27,14 +27,17 @@ Terminals that matter here, as listed in the manual:
 
 The AUX input can be programmed to one of: partial open type 1 (factory setting),
 partial open type 2, open only, close only, photo 2, or disabled. This project
-uses it as **open only**.
+uses it as **partial open type 1**, which opens one leaf.
 
 Other settings of the unit that affect what the firmware sees:
 
 - **Pause time** before automatic closing: 5, 10, 20, 40 or 80 seconds. This gate
   is set to 40 s.
-- **"Condominium" function**: when on, every command becomes an opening that
-  cannot be interrupted. Off by default.
+- **"Condominium" function**: when on, an opening cannot be interrupted and a
+  command during closing re-opens the gate. The firmware needs this **off**,
+  otherwise it cannot stop the gate.
+- **"Everything in stand by"**: about a minute after the last movement the unit
+  switches the status output off. See [The status signal](#the-status-signal).
 - **Proportional gate open indicator**: when on, the status output changes its
   flashing with the position of the leaves instead of flashing at two fixed
   rates. The firmware needs this **off**.
@@ -44,44 +47,63 @@ Other settings of the unit that affect what the firmware sees:
 The manual requires that inputs are driven by electromechanical, potential-free
 contacts; transistor-type outputs are not allowed. A relay contact meets that.
 
-### Closing from HomeKit
+### Programming the AUX input
 
-The firmware cannot close the gate, because the AUX input it drives only opens.
-The controller could do it: a second relay on the STEP BY STEP input (terminal 15),
-pulsed only while the gate is fully open, would start a closing. This is not
-implemented.
+From the manual (section 5.3), on the unit's three buttons and five LEDs:
 
+1. Hold **P1 + P2** for at least 3 s to enter programming. The P3 LED must be off
+   (level one, part one).
+2. Press **P1** until LED **L2** flashes, then hold **P2** for at least 3 s to enter
+   level two for that LED, which selects the AUX function.
+3. Press **P2** until **L1** is lit: partial open type 1.
+4. Press **P1** to go back to level one, then press **P1** and immediately **P2** and
+   hold both for at least 3 s to save. Holding P1 alone for 3 s, or waiting 60 s,
+   leaves without saving.
+
+In level one, a short press of P2 switches the selected function on or off: L2 there
+is Condominium, which must stay off. Leaving programming flashes the status output
+twice; the firmware ignores that.
 ## Pins
 
 | GPIO | Direction | Use |
 |---|---|---|
-| 27 | output | Relay. Driven HIGH for 200 ms to send one "open" pulse |
+| 27 | output | Relay 1: STEP BY STEP input (terminal 15). Driven HIGH for 200 ms per pulse |
+| 26 | output | Relay 2: AUX input (terminal 16), one wing. Driven HIGH for 200 ms per pulse |
 | 25 | input, internal pull-up | Gate status signal |
 | 2 | output | Status LED (HomeSpan) |
 | 0 | input | Control button (HomeSpan), the BOOT button on most boards |
 
 The pins are defined at the top of `homespan_garaz.ino`.
 
-## The "open" input
+## The command inputs
 
-The relay contact goes to an input of the gate controller that opens the gate:
-on the MC424, the AUX input (terminal 16) programmed as "open only", switched
-against the common terminal. Measured on this gate, that input behaves like this:
+Each relay contact switches one input of the controller against the common terminal.
+
+**STEP BY STEP (relay 1).** Measured on this gate, with Condominium off:
 
 | Gate is | A pulse does |
 |---|---|
 | closed | opens the gate |
-| closing | re-opens the gate |
-| open | restarts the auto-close timer |
-| opening | not measured; the firmware never sends one in this state |
+| opening | stops it, about 1 s later |
+| open | closes it |
+| closing | stops it |
+| stopped partway | moves it in the direction opposite to its last movement |
 
-The input cannot close or stop the gate. Closing is always done by the gate's own
-auto-close timer. The firmware is written around this: a *Close* request from
-Apple Home does not pulse the relay.
+**AUX, partial open type 1 (relay 2).**
 
-If your controller has a step-by-step input (open / stop / close on successive
-pulses), this logic does not fit as it is.
+| Gate is | A pulse does |
+|---|---|
+| closed | opens one leaf (about 21 s); it closes by itself about 38 s later |
+| anything else | the same as a STEP BY STEP pulse |
 
+With one leaf fully open, a STEP BY STEP pulse opens the other leaf instead of
+closing the gate.
+
+A gate that was **stopped partway does not close by itself**: the auto-close timer
+only runs after a complete opening. The firmware closes it after 5 minutes instead.
+
+Pulses also work while the controller is in stand-by; the gate then reacts up to
+about 3 s later.
 ## The status signal
 
 The firmware reads one digital signal from the gate controller: the open gate
@@ -91,20 +113,29 @@ steadily on when open. Measured at the ESP32 pin on this gate:
 
 | Signal | Meaning |
 |---|---|
-| steady HIGH | closed |
-| steady LOW | open |
-| alternating, 419 ms per level | opening |
+| steady HIGH | closed, or the controller is in stand-by |
+| steady LOW | open, or stopped partway |
+| alternating, 419 ms per level | opening (both leaves or one, the signal is the same) |
 | alternating, 210 ms per level | closing |
 
+About 58 s after the last movement of a gate that is not closed, the controller
+goes into stand-by and switches the output off. The pin then reads HIGH although
+the gate is open or stopped. The firmware therefore believes "closed" only after
+real closing pulses, and remembers a stopped gate across restarts.
 Measured details that the logic relies on:
 
-- The first edge appears 0.2 to 1.4 s after the relay pulse.
+- The first edge appears 0.03 to 1.4 s after the relay pulse (up to about 3 s
+  from stand-by).
 - Opening sometimes starts with irregular pulses (for example 439 ms and 930 ms)
   before the regular 419 ms pattern.
 - When the gate reverses, there are one or two transition pulses of other lengths.
-- Short noise spikes (under a millisecond) occur near the end of closing.
-- A full opening takes about 23 s, a full closing about 39 s, and the gate starts
-  closing by itself about 37 s after it is fully open.
+- Short noise spikes (under a millisecond) occur right after a relay pulse and
+  about 3 s before the end of closing.
+- Leaving the controller's programming mode flashes the signal twice.
+- A full opening takes about 21 s, one leaf about 20 s, a full closing about 37 s,
+  and the gate starts closing by itself about 37 s after it is fully open.
+- Closing from a partly open position takes much longer than its share of a full
+  closing: after 2 s of opening, closing takes about 17 s.
 
 Your gate will have different numbers. Use the diagnostics log on the status page
 (or the standalone `sensor_diag` sketch) to measure them, then adjust the constants
@@ -118,7 +149,7 @@ described in [How it works](how-it-works.md).
 - GPIO 25 uses the internal pull-up, so a status output that switches to ground
   works without extra parts. The polarity above (HIGH = closed) is what the
   firmware sees at the pin after any conversion.
-- Use an isolated relay contact for the "open" input rather than connecting an
+- Use isolated relay contacts for the command inputs rather than connecting an
   ESP32 pin to the gate controller directly.
 - Follow the gate controller's manual for its terminals and ratings. Nothing here
   replaces it.

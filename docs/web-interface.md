@@ -4,15 +4,17 @@ The device serves one page at `http://<device-ip>:8080/`. It is a single
 self-contained document (`webui.h`): no external files, so it works without
 internet access. It follows the light or dark theme of the browser.
 
-The page is read-only. It cannot open the gate, and none of the endpoints below
+The page is read-only. It cannot move the gate, and none of the endpoints below
 can either.
 
 ## Sections
 
 **Status**
 The gate seen from above, the current state, and a countdown: time left while
-moving, or time until the gate closes by itself when open. A red banner appears
-here while a warning is active.
+moving, or time until the gate closes by itself when open. The drawing follows the
+estimated position; when only one wing was opened, only the left leaf moves. A
+stopped gate is shown partway, with how long it has been standing. A red banner
+appears here while a warning is active.
 
 **Tiles**
 Gate signal (level, or "Pulsing" while moving), Wi-Fi signal strength, uptime, and
@@ -56,12 +58,15 @@ Polled by the page once a second.
 | `storage` | `true` if flash storage is available |
 | `evSeq`, `statSeq` | change whenever history or counters change |
 | `ip`, `build` | address and firmware build time |
-| `door.state` | `OPEN`, `CLOSED`, `OPENING`, `CLOSING` |
+| `door.state` | `OPEN`, `CLOSED`, `OPENING`, `CLOSING`, `STOPPED` |
 | `door.target` | `OPEN` or `CLOSED` |
 | `door.stateAge` | seconds in the current state |
-| `door.relayAge` | seconds since the last relay pulse, `-1` if none since start-up |
+| `door.relayAge` | always `-1`; kept for older versions of the page |
 | `door.tOpen`, `door.tClose` | typical travel times in seconds |
-| `door.tAuto`, `door.tAutoPulse` | auto-close delay after opening, and after a relay pulse |
+| `door.tAuto`, `door.tAutoPulse` | auto-close delay after a complete opening (both the same) |
+| `door.pos` | estimated position at the start of the current state, `0` closed to `1` open |
+| `door.need` | expected duration of the current movement in seconds, `0` at rest |
+| `door.wing` | `1` if the gate was opened with one wing only |
 | `door.warn` | warning text, empty if none |
 
 ### `/api/events`
@@ -83,7 +88,7 @@ Both lists are newest first. Each entry:
 
 | Field | Meaning |
 |---|---|
-| `total` | `[home, remote]` openings since counting began |
+| `total` | `[home, remote]` openings since counting began; re-openings and continued movements are not counted |
 | `since` | Unix time when counting began |
 | `last` | last opening: `src` (`home` or `remote`), `t`, `age` |
 | `travel.open`, `travel.close` | `[average, last, count]` of measured travel times in seconds |
