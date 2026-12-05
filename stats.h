@@ -76,6 +76,14 @@ void statsSave() {
   f.close();
 }
 
+// Forgets the measured travel times; they are learned again
+void statsResetTravel() {
+  stats.travelN[0] = stats.travelN[1] = 0;
+  stats.travelAvg[0] = stats.travelAvg[1] = 0;
+  stats.travelLast[0] = stats.travelLast[1] = 0;
+  statsDirty = true;
+}
+
 // Counts one opening of the gate
 void statsCountOpening(int source) {
   stats.total[source]++;

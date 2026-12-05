@@ -1,44 +1,65 @@
-// Door logic, designed from the measured gate signal.
+// Door logic, designed from the measured gate signal and controller behaviour.
 //
 // Gate status signal, as measured on this gate:
-//   steady HIGH           = closed
-//   steady LOW            = open
+//   steady HIGH           = closed (or the controller is in stand-by, see below)
+//   steady LOW            = open, or stopped partway
 //   419 ms per level      = opening
 //   210 ms per level      = closing
 //   other pulse lengths   = start-up / reversal pulses, they prove nothing
 //
-// The relay input can only OPEN the gate. Closing is done by the gate's own
-// timer; a pulse while closing re-opens it, and a pulse while open restarts
-// the auto-close timer.
+// Relay 1 drives the STEP BY STEP input. Measured:
+//   closed  + pulse -> opens          opening + pulse -> stops
+//   open    + pulse -> closes         closing + pulse -> stops
+//   stopped + pulse -> moves in the direction opposite to the last movement
+// Relay 2 drives the AUX input (partial open type 1): from fully closed it
+// opens one wing; in any other state it acts like STEP BY STEP.
+//
+// A stopped gate does not close by itself, and about a minute after the last
+// movement the controller switches the signal off ("everything in stand-by"):
+// it then reads steady HIGH although the gate is not closed. So "closed" is
+// only believed after real closing pulses.
 
 #pragma once
+
+#include <Preferences.h>
 
 #define DEBOUNCE_MS        50   // levels shorter than this are noise
 #define OPEN_PULSE_MS     419   // pulse length while opening
 #define CLOSE_PULSE_MS    210   // pulse length while closing
 #define PULSE_TOL_MS       20   // accepted deviation from those lengths
 #define STEADY_MS        1500   // no edge for this long = gate is at rest (longest real gap seen: 930 ms)
-#define COMMAND_GRACE_MS 5000   // time the gate gets to show opening pulses after an open request
+#define COMMAND_GRACE_MS 5000   // time the gate gets to react to a pulse
+#define SETTLE_MS         400   // pause after the gate reacted, before the next pulse
+#define MAX_GOAL_PULSES     4   // most pulses one request may need (stopped: move, stop, move back)
 #define RELAY_PULSE_MS    200
-#define SOURCE_WINDOW_MS 15000  // an opening this soon after a relay pulse was caused by that pulse
-#define STUCK_OPEN_MS   300000  // open this long without a pulse from here = warning (auto-close is ~40 s)
+#define SOURCE_WINDOW_MS 15000  // a movement this soon after a relay pulse was caused by that pulse
+#define STUCK_OPEN_MS   300000  // open this long = warning (auto-close is ~40 s)
+#define REMOTE_OPEN_PULSES  3   // opening pulses needed to believe an opening nobody here asked for
+#define LOW_TRUST_MS     5000   // steady LOW for this long on a "closed" gate = it is open after all
+#define FULL_OPEN_POS    0.85f  // an opening that got this far counts as fully open
+#define AUTOCLOSE_MIN_S    30   // closing after at least this long open = the gate's own timer
 
 // Warnings: shown on the web page and as "obstruction detected" in Apple Home
 enum { WARN_NONE = 0, WARN_REVERSED = 1, WARN_STUCK_OPEN = 2 };
 
-// Typical durations measured on this gate. Only used by the web page for
-// its progress bar and countdown; the logic does not depend on them.
-#define GATE_OPEN_SECONDS        23.0   // open request -> reported open
-#define GATE_CLOSE_SECONDS       38.7   // closing reported -> reported closed
+// What a request is trying to reach
+enum { GOAL_NONE = 0, GOAL_OPEN = 1, GOAL_CLOSE = 2, GOAL_STOP = 3 };
+
+// Typical durations measured on this gate, first to last signal edge. Used
+// for the position estimate and, until measured values exist, the web page.
+#define GATE_OPEN_SECONDS        21.5   // full opening
+#define GATE_WING_SECONDS        19.6   // opening of one wing
+#define GATE_CLOSE_SECONDS       37.5   // full closing
 #define GATE_AUTOCLOSE_SECONDS   37.2   // reported open -> starts closing
-#define GATE_AUTOCLOSE_PULSE_S   39.6   // relay pulse on an open gate -> starts closing
+#define GATE_AUTOCLOSE_PULSE_S   37.2   // kept for the web page
 
 struct GarageDoor : Service::GarageDoorOpener {
   SpanCharacteristic *currentDoorState;
   SpanCharacteristic *targetDoorState;
   SpanCharacteristic *obstructionDetected;
 
-  int relayPin;
+  int relayPin;                  // STEP BY STEP
+  int auxPin;                    // AUX: one wing
   int sensorPin;
 
   // Debounced sensor signal
@@ -46,32 +67,47 @@ struct GarageDoor : Service::GarageDoorOpener {
   unsigned long rawChangeTime;   // when the raw reading last changed
   int level;                     // debounced level
   unsigned long lastEdgeTime;    // when the debounced level last changed
+  unsigned long burstStart = 0;  // first edge after the last rest
 
   // Pulse classification
   int lastClass = -1;            // DOOR_OPENING / DOOR_CLOSING of the last pulse, -1 = neither
   int classCount = 0;            // consecutive pulses of lastClass
+  bool standbyNoted = false;
 
-  // Relay
+  // Relays
   bool relayOn = false;
+  bool auxOn = false;
   bool relayEver = false;
-  unsigned long relayOnTime = 0;
+  unsigned long relayOnTime = 0; // last pulse on either relay
 
-  // Open request: shown as OPENING at once, then verified against the sensor
-  bool openCmd = false;          // an open request is inside its verification window
-  unsigned long openCmdTime = 0;
-  bool openPending = false;      // OPENING still has to be sent to HomeKit
-  bool openVerified = false;     // real opening pulses were seen
+  // What the gate is really doing, as far as the signal tells
+  int sensed;
+  unsigned long sensedSince = 0;     // start of the current state (movement: its first edge)
+  unsigned long sensedChangedAt = 0; // when the state was recognised
+  float pos = 0;                     // position at the start of the current state, 0 closed .. 1 open
+  bool fullTravel = false;           // the current movement started from an end position
+  bool oneWing = false;              // the gate was opened with one wing only
 
-  unsigned long stateSince = 0;  // when the current state was entered (for the web page)
+  // Request being carried out: pulses are sent one at a time, each followed
+  // by a look at what the gate does, until it does what was asked.
+  int goal = GOAL_NONE;
+  bool goalAux = false;          // first pulse goes to the AUX relay
+  bool waiting = false;          // a pulse was sent, watching for the reaction
+  int goalPulses = 0;
+  int sensedAtPulse = 0;
+  unsigned long goalPulseTime = 0;
 
+  unsigned long stateSince = 0;  // when the state shown in Apple Home was entered (for the web page)
   int warning = WARN_NONE;
-  bool openingReal = false;      // the current OPENING was confirmed by real opening pulses
-  bool fullTravel = false;       // the current movement started from a resting end position
+
+  Preferences prefs;
+  int savedRest = -1;
 
   const char *warningText() {
     switch (warning) {
       case WARN_REVERSED:   return "Reversed while opening - possible obstruction";
-      case WARN_STUCK_OPEN: return "Open much longer than usual - check the photocell";
+      case WARN_STUCK_OPEN: return sensed == DOOR_STOPPED ? "Stopped partway for a long time"
+                                                          : "Open much longer than usual - check the photocell";
     }
     return "";
   }
@@ -90,32 +126,51 @@ struct GarageDoor : Service::GarageDoorOpener {
     diagLog("Warning cleared");
   }
 
-  GarageDoor(int relayPin, int sensorPin) : Service::GarageDoorOpener() {
+  GarageDoor(int relayPin, int auxPin, int sensorPin) : Service::GarageDoorOpener() {
     this->relayPin = relayPin;
+    this->auxPin = auxPin;
     this->sensorPin = sensorPin;
 
     pinMode(relayPin, OUTPUT);
     digitalWrite(relayPin, LOW);
+    pinMode(auxPin, OUTPUT);
+    digitalWrite(auxPin, LOW);
     pinMode(sensorPin, INPUT_PULLUP);
 
-    // Start from what the sensor shows right now
     level = rawLevel = digitalRead(sensorPin);
     rawChangeTime = lastEdgeTime = millis();
-    int state = restingState();
+
+    // Start from what the sensor shows, except that a gate last seen stopped
+    // is still stopped: its signal reads "closed" once the controller sleeps.
+    prefs.begin("gate", false);
+    savedRest = prefs.getUChar("rest", 255);
+    bool wasStopped = savedRest == DOOR_STOPPED;
+    if (wasStopped) {
+      sensed = DOOR_STOPPED;
+      pos = prefs.getUChar("pos", 50) / 100.0f;
+    } else {
+      sensed = level == HIGH ? DOOR_CLOSED : DOOR_OPEN;
+      pos = sensed == DOOR_OPEN ? 1 : 0;
+    }
+
+    // Travel times recorded before this logic included stopped movements
+    if (!prefs.getBool("travel2", false)) {
+      statsResetTravel();
+      prefs.putBool("travel2", true);
+    }
 
     new Characteristic::Name("Garage Door");
-    currentDoorState = new Characteristic::CurrentDoorState(state);
-    targetDoorState = new Characteristic::TargetDoorState(state == DOOR_OPEN ? TARGET_OPEN : TARGET_CLOSED);
+    currentDoorState = new Characteristic::CurrentDoorState(sensed);
+    targetDoorState = new Characteristic::TargetDoorState(sensed == DOOR_CLOSED ? TARGET_CLOSED : TARGET_OPEN);
     obstructionDetected = new Characteristic::ObstructionDetected(false);
 
-    stateSince = millis();
-    diagLog("Initial state: %s (sensor %s)", doorStateName(state), level == HIGH ? "HIGH" : "LOW");
-    diagAmendRestart(state == DOOR_OPEN ? ", gate open" : ", gate closed");
+    stateSince = sensedSince = sensedChangedAt = millis();
+    diagLog("Initial state: %s (sensor %s%s)", doorStateName(sensed), level == HIGH ? "HIGH" : "LOW",
+            wasStopped ? ", was stopped before the restart" : "");
+    diagAmendRestart(sensed == DOOR_CLOSED ? ", gate closed" : sensed == DOOR_OPEN ? ", gate open" : ", gate stopped");
   }
 
-  int restingState() {
-    return level == HIGH ? DOOR_CLOSED : DOOR_OPEN;
-  }
+  static bool moving(int state) { return state == DOOR_OPENING || state == DOOR_CLOSING; }
 
   // DOOR_OPENING, DOOR_CLOSING, or -1 for a pulse that matches neither pattern
   static int classify(unsigned long ms) {
@@ -124,66 +179,142 @@ struct GarageDoor : Service::GarageDoorOpener {
     return -1;
   }
 
-  // Request from the Home app
-  boolean update() {
-    if (!targetDoorState->updated()) return true;
+  // This device sent a pulse a short while ago
+  bool ownRecent() {
+    return relayEver && millis() - relayOnTime < SOURCE_WINDOW_MS;
+  }
 
-    int current = currentDoorState->getVal();
-    bool wantOpen = targetDoorState->getNewVal() == TARGET_OPEN;
-    const char *request = wantOpen ? "open" : "close";
+  // This device sent a pulse during the current movement
+  bool ownPulseInMove() {
+    return relayEver && (long)(relayOnTime - sensedSince) > 0;
+  }
 
-    // The Home app can send the same request twice in quick succession
-    bool justPulsed = relayEver && millis() - relayOnTime < COMMAND_GRACE_MS;
+  // ---------------------------------------------------------------- requests
 
-#ifdef MEASURING_BUILD
-    // The relay is on the STEP BY STEP input now, where a pulse on a moving
-    // or open gate stops or closes it. Until the new logic is written, the
-    // garage door tile only opens a fully closed gate.
-    if (!(wantOpen && current == DOOR_CLOSED)) {
-      diagLog("HomeKit: %s tapped while %s - measuring build, no pulse", request, doorStateName(current));
-      return true;
-    }
-#endif
+  void startGoal(int g, bool aux) {
+    goal = g;
+    goalAux = aux;
+    goalPulses = 0;
+    // "waiting" is kept: if a pulse was sent a moment ago, its effect is
+    // observed before the next one goes out.
+  }
 
-    if (current == DOOR_OPEN) {
-      // Any tap on an open gate keeps it open longer: a pulse restarts the
-      // gate's auto-close timer. loop() puts the target back to OPEN.
-      if (justPulsed) {
-        diagLog("HomeKit: %s tapped while OPEN - relay was just pulsed, no second pulse", request);
-      } else {
-        diagLog("HomeKit: %s tapped while OPEN - pulse to restart the auto-close timer", request);
-        diagEvent("Auto-close timer restarted", "tap in Apple Home");
-        pulseRelay();
-      }
-    } else if (wantOpen) {
-      if (justPulsed) {
-        diagLog("HomeKit: open requested again - relay was just pulsed, no second pulse");
-      } else if (current == DOOR_CLOSED || current == DOOR_CLOSING) {
-        diagLog("HomeKit: open requested while %s", doorStateName(current));
-        diagEvent("Open requested", current == DOOR_CLOSING ? "Apple Home, gate was closing" : "Apple Home");
-        pulseRelay();
-        openCmd = true;
-        openCmdTime = millis();
-        openPending = true;
-        openVerified = false;
-      } else {
-        diagLog("HomeKit: open requested, gate already %s - no pulse", doorStateName(current));
-      }
-    } else {
-      // The gate input can only open. Closing is done by the gate's own
-      // timer, so there is nothing to do; loop() puts the target back.
-      diagLog("HomeKit: close requested while %s - gate closes on its own timer", doorStateName(current));
+  void endGoal() {
+    goal = GOAL_NONE;
+    goalAux = false;
+    waiting = false;
+  }
+
+  bool goalReached() {
+    switch (goal) {
+      case GOAL_OPEN:  return sensed == DOOR_OPEN || sensed == DOOR_OPENING;
+      case GOAL_CLOSE: return sensed == DOOR_CLOSED || sensed == DOOR_CLOSING;
+      case GOAL_STOP:  return !moving(sensed);
     }
     return true;
   }
 
+  // Request from the Home app (the garage door tile)
+  boolean update() {
+    if (!targetDoorState->updated()) return true;
+    bool wantOpen = targetDoorState->getNewVal() == TARGET_OPEN;
+    int wanted = wantOpen ? GOAL_OPEN : GOAL_CLOSE;
+
+    if (goal == wanted) {
+      diagLog("HomeKit: %s requested again - already working on it", wantOpen ? "open" : "close");
+    } else if (wantOpen ? (sensed == DOOR_OPEN || sensed == DOOR_OPENING)
+                        : (sensed == DOOR_CLOSED || sensed == DOOR_CLOSING)) {
+      diagLog("HomeKit: %s requested, gate already %s - no pulse", wantOpen ? "open" : "close",
+              doorStateName(sensed));
+      if (goal != GOAL_NONE) endGoal();
+    } else {
+      diagLog("HomeKit: %s requested while %s", wantOpen ? "open" : "close", doorStateName(sensed));
+      diagEvent(wantOpen ? "Open requested" : "Close requested",
+                sensed == DOOR_STOPPED ? "Apple Home, gate was stopped" :
+                moving(sensed) ? "Apple Home, gate was moving" : "Apple Home");
+      startGoal(wanted, false);
+    }
+    return true;
+  }
+
+  // "Stop gate" tile
+  void requestStop() {
+    if (!moving(sensed)) {
+      diagLog("HomeKit: stop requested, gate is %s - no pulse", doorStateName(sensed));
+      return;
+    }
+    diagLog("HomeKit: stop requested while %s", doorStateName(sensed));
+    diagEvent("Stop requested", "Apple Home");
+    startGoal(GOAL_STOP, false);
+  }
+
+  // "One wing" tile. The AUX input opens one wing only from fully closed.
+  void requestOneWing() {
+    if (sensed != DOOR_CLOSED || goal != GOAL_NONE) {
+      diagLog("HomeKit: one wing requested, gate is %s - only possible when closed, no pulse",
+              doorStateName(sensed));
+      return;
+    }
+    diagLog("HomeKit: one wing requested");
+    diagEvent("One wing requested", "Apple Home");
+    oneWing = true;
+    startGoal(GOAL_OPEN, true);
+  }
+
+  // Sends the next pulse of a request, or ends it
+  void runGoal(unsigned long now) {
+    if (goal == GOAL_NONE) return;
+
+    if (waiting) {
+      if (sensed != sensedAtPulse) {
+        if (now - sensedChangedAt >= SETTLE_MS) waiting = false;   // reacted: look again below
+        else return;
+      } else if (now - goalPulseTime >= COMMAND_GRACE_MS) {
+        // No second try: the gate may just be slow, and another pulse on
+        // the step-by-step input would then stop it.
+        diagLog("Gate did NOT react within %d s - request dropped", COMMAND_GRACE_MS / 1000);
+        diagEvent("Gate did not respond", goal == GOAL_OPEN ? "open requested" :
+                                           goal == GOAL_CLOSE ? "close requested" : "stop requested");
+        if (sensed == DOOR_CLOSED) oneWing = false;
+        endGoal();
+        return;
+      } else {
+        return;
+      }
+    }
+
+    if (goalReached()) {
+      endGoal();
+      return;
+    }
+    if (goalPulses >= MAX_GOAL_PULSES) {
+      diagLog("Request not fulfilled after %d pulses - dropped", goalPulses);
+      diagEvent("Gate did not respond", "gave up after several pulses");
+      endGoal();
+      return;
+    }
+    if (relayOn || auxOn) return;
+
+    pulse(goalAux && goalPulses == 0);
+    goalPulses++;
+    goalPulseTime = now;
+    sensedAtPulse = sensed;
+    waiting = true;
+  }
+
+  // ------------------------------------------------------------------- loop
+
   void loop() {
     unsigned long now = millis();
 
-    // End the relay pulse
+    // End the relay pulses
     if (relayOn && now - relayOnTime >= RELAY_PULSE_MS) {
       digitalWrite(relayPin, LOW);
       relayOn = false;
+    }
+    if (auxOn && now - relayOnTime >= RELAY_PULSE_MS) {
+      digitalWrite(auxPin, LOW);
+      auxOn = false;
     }
 
     // Debounce: accept a new level only after it has held for DEBOUNCE_MS
@@ -197,52 +328,70 @@ struct GarageDoor : Service::GarageDoorOpener {
       handleEdge(rawChangeTime);
     }
 
-    // An open request shows as OPENING straight away
-    if (openPending) {
-      openPending = false;
-      // No history entry yet: "Open requested" is already there, and the
-      // "Opening" entry is added once the gate is confirmed moving.
-      setCurrent(DOOR_OPENING, "open requested, not yet verified", false);
-    }
-
-    // End of the verification window. If no real opening pulses were seen,
-    // the normal logic below takes over and reports what the sensor shows:
-    // CLOSED if the gate never moved, CLOSING if it is still closing.
-    if (openCmd && now - openCmdTime >= COMMAND_GRACE_MS) {
-      openCmd = false;
-      if (!openVerified) {
-        diagLog("Opening NOT verified within %d s - reporting the sensor state", COMMAND_GRACE_MS / 1000);
-        diagEvent("Opening not verified", "gate did not respond");
-      }
-    }
-
     // No edges for a while: the gate is at rest
-    if (!openCmd && now - lastEdgeTime > STEADY_MS) {
+    if (now - lastEdgeTime > STEADY_MS) {
       lastClass = -1;
       classCount = 0;
-      setCurrent(restingState(), level == HIGH ? "steady HIGH" : "steady LOW");
+      handleRest(now);
     }
 
-    // Open far longer than the gate's auto-close time, with no pulse from
-    // here to explain it: a blocked photocell keeps the gate from closing
-    // (repeated presses on a remote would do the same).
-    if (currentDoorState->getVal() == DOOR_OPEN && warning == WARN_NONE) {
-      unsigned long since = stateSince;
-      if (relayEver && (long)(relayOnTime - stateSince) > 0) since = relayOnTime;
-      // Signed, with a fresh clock reading: "since" can be a moment later
-      // than "now" when the state changed during this very pass.
-      if ((long)(millis() - since) > (long)STUCK_OPEN_MS) {
-        setWarning(WARN_STUCK_OPEN, "Still open", "photocell blocked or held open?");
+    runGoal(millis());
+
+    // Not closed for far longer than the gate's auto-close time: a blocked
+    // photocell keeps it open, and a stopped gate never closes by itself.
+    if ((sensed == DOOR_OPEN || sensed == DOOR_STOPPED) && warning == WARN_NONE &&
+        (long)(millis() - sensedChangedAt) > (long)STUCK_OPEN_MS) {
+      if (sensed == DOOR_STOPPED) setWarning(WARN_STUCK_OPEN, "Still open", "stopped partway");
+      else setWarning(WARN_STUCK_OPEN, "Still open", "photocell blocked or held open?");
+    }
+
+    publish();
+  }
+
+  // Shows the state in Apple Home. While a request is being carried out the
+  // tile shows where the gate is heading; otherwise what the gate is doing.
+  void publish() {
+    int shown = sensed;
+    if (goal == GOAL_OPEN && sensed != DOOR_OPEN) shown = DOOR_OPENING;
+    if (goal == GOAL_CLOSE && sensed != DOOR_CLOSED) shown = DOOR_CLOSING;
+
+    if (currentDoorState->getVal() != shown) {
+      currentDoorState->setVal(shown);
+      stateSince = millis();
+    }
+    // A stopped gate shows the target "open", so that a tap closes it
+    int target = (shown == DOOR_CLOSED || shown == DOOR_CLOSING) ? TARGET_CLOSED : TARGET_OPEN;
+    if (targetDoorState->getVal() != target) targetDoorState->setVal(target);
+  }
+
+  // The signal has been steady for STEADY_MS
+  void handleRest(unsigned long now) {
+    if (level == LOW) {
+      if (sensed == DOOR_OPENING) {
+        float moved = (lastEdgeTime - sensedSince) / 1000.0f;
+        float reached = pos + moved / (oneWing ? GATE_WING_SECONDS : GATE_OPEN_SECONDS);
+        bool own = ownPulseInMove();
+        if (reached < (own ? 0.97f : FULL_OPEN_POS)) {
+          setSensed(DOOR_STOPPED, own ? "by Apple Home, while opening" : "by remote control, while opening");
+        } else {
+          setSensed(DOOR_OPEN, oneWing ? "one wing" : "steady LOW");
+        }
+      } else if (sensed == DOOR_CLOSING) {
+        // Closing never ends with the "open" signal unless the gate was stopped
+        setSensed(DOOR_STOPPED, ownPulseInMove() ? "by Apple Home, while closing" : "by remote control, while closing");
+      } else if (sensed == DOOR_CLOSED && now - lastEdgeTime > LOW_TRUST_MS) {
+        setSensed(DOOR_OPEN, "steady LOW, no opening pulses seen");
       }
-    }
-
-    // The target shown in the Home app follows what the gate is really doing
-    if (!openCmd) {
-      int current = currentDoorState->getVal();
-      int target = (current == DOOR_OPEN || current == DOOR_OPENING) ? TARGET_OPEN : TARGET_CLOSED;
-      if (targetDoorState->getVal() != target) {
-        targetDoorState->setVal(target);
-        diagLog("Target -> %s (follows gate)", target == TARGET_OPEN ? "OPEN" : "CLOSED");
+    } else {
+      if (sensed == DOOR_CLOSING) {
+        setSensed(DOOR_CLOSED, "steady HIGH");
+      } else if (sensed == DOOR_OPENING) {
+        // Opening pulses that end in "closed": a short blip of the signal
+        setSensed(DOOR_CLOSED, "signal back to HIGH after opening pulses", false);
+      } else if ((sensed == DOOR_OPEN || sensed == DOOR_STOPPED) && !standbyNoted) {
+        standbyNoted = true;
+        diagLog("Signal went HIGH without closing pulses - controller stand-by, gate still %s",
+                doorStateName(sensed));
       }
     }
   }
@@ -253,7 +402,11 @@ struct GarageDoor : Service::GarageDoorOpener {
     lastEdgeTime = edgeTime;
 
     // First edge after rest: the interval is the resting time, not a pulse
-    if (interval > STEADY_MS) return;
+    if (interval > STEADY_MS) {
+      burstStart = edgeTime;
+      standbyNoted = false;
+      return;
+    }
 
     // Only pulses of the two known lengths count; anything else breaks the run
     int pulseClass = classify(interval);
@@ -268,107 +421,108 @@ struct GarageDoor : Service::GarageDoorOpener {
       lastClass = pulseClass;
       classCount = 1;
     }
+    if (pulseClass == sensed) return;
 
-    // While an open request is being verified the state stays OPENING.
-    // Closing pulses are expected for a moment when the gate reverses, so
-    // only opening pulses count here; two in a row verify the request.
-    if (openCmd) {
-      if (!openVerified && pulseClass == DOOR_OPENING && classCount >= 2) {
-        openVerified = true;
-        openingReal = true;
-        diagLog("Opening verified (two %d ms pulses)", OPEN_PULSE_MS);
-        diagLog("Source: APPLE HOME (relay pulse %.1f s ago)", (millis() - relayOnTime) / 1000.0);
-        diagEvent(doorStateLabel(DOOR_OPENING), "by Apple Home, gate confirmed moving");
-        statsCountOpening(SRC_HOME);
-      }
-      return;
-    }
+    // From rest one pulse of the expected kind is enough. An opening that
+    // nobody here asked for needs more, because the controller also flashes
+    // the signal briefly at other times (leaving its programming mode).
+    // Changing direction, or a pulse that contradicts the resting state,
+    // needs two in a row.
+    int needed = 2;
+    if (sensed == DOOR_CLOSED && pulseClass == DOOR_OPENING) needed = ownRecent() ? 1 : REMOTE_OPEN_PULSES;
+    if (sensed == DOOR_OPEN && pulseClass == DOOR_CLOSING) needed = 1;
+    if (sensed == DOOR_STOPPED) needed = 1;
+    if (classCount < needed) return;
 
-    int current = currentDoorState->getVal();
+    bool own = goal != GOAL_NONE || ownRecent();
+    int prev = sensed;
 
-    // A closed gate can only start opening and an open gate can only start
-    // closing, so one matching pulse is enough there. Everything else
-    // (changing direction, or a pulse that contradicts the resting state)
-    // needs two matching pulses in a row.
-    int expected = -1;
-    if (current == DOOR_CLOSED) expected = DOOR_OPENING;
-    if (current == DOOR_OPEN) expected = DOOR_CLOSING;
-
-    if (classCount >= (pulseClass == expected ? 1 : 2)) {
-      char reason[32];
-      snprintf(reason, sizeof(reason), "%lu ms pulses", interval);
-
-      if (pulseClass == DOOR_OPENING && current != DOOR_OPENING) {
-        // The gate started opening outside a verification window. If this
-        // device pulsed the relay shortly before, it is a late answer to
-        // that; otherwise something else opened the gate: a remote control,
-        // or - when it was closing - the gate's own safety sensor.
-        bool reopened = current == DOOR_CLOSING;
-        bool byHome = relayEver && millis() - relayOnTime < SOURCE_WINDOW_MS;
-        diagLog("State -> OPENING (%s)", reason);
-        if (byHome) {
-          diagLog("Source: APPLE HOME (relay pulse %.1f s ago, late response)", (millis() - relayOnTime) / 1000.0);
-          setCurrent(DOOR_OPENING, "by Apple Home", true, false);
-        } else {
-          diagLog("Source: REMOTE - gate %s without a relay pulse from this device",
-                  reopened ? "re-opened" : "opened");
-          setCurrent(DOOR_OPENING, reopened ? "re-opened by remote or safety sensor" : "by remote control",
-                     true, false);
-        }
-        openingReal = true;
-        statsCountOpening(byHome ? SRC_HOME : SRC_REMOTE);
-      } else if (pulseClass == DOOR_CLOSING && current == DOOR_OPENING && openingReal) {
-        // The gate was really opening and now closes without having been
-        // open: the motors reverse like this when they meet an obstacle.
-        setCurrent(DOOR_CLOSING, reason);
-        setWarning(WARN_REVERSED, "Reversed while opening", "possible obstruction");
-      } else {
-        setCurrent(pulseClass, reason);
-      }
+    if (pulseClass == DOOR_OPENING) {
+      const char *detail;
+      if (prev == DOOR_CLOSING) detail = own ? "by Apple Home" : "re-opened by remote or safety sensor";
+      else if (prev == DOOR_STOPPED) detail = own ? "continued by Apple Home" : "continued by remote control";
+      else if (oneWing && own) detail = "one wing, by Apple Home";
+      else detail = own ? "by Apple Home" : "by remote control";
+      diagLog("Source: %s (%s)", own ? "APPLE HOME" : "REMOTE", detail);
+      setSensed(DOOR_OPENING, detail);
+      // A continued movement is not a new opening
+      if (prev != DOOR_STOPPED) statsCountOpening(own ? SRC_HOME : SRC_REMOTE);
+    } else if (prev == DOOR_OPENING) {
+      // Opening, then closing without a stop in between: no command does
+      // that; the motors reverse like this when they meet an obstacle.
+      setSensed(DOOR_CLOSING, "reversed");
+      setWarning(WARN_REVERSED, "Reversed while opening", "possible obstruction");
+    } else {
+      const char *detail;
+      float restedFor = (millis() - sensedChangedAt) / 1000.0f;
+      if (own) detail = "by Apple Home";
+      else if (prev == DOOR_OPEN && restedFor >= AUTOCLOSE_MIN_S) detail = "by itself, auto-close";
+      else detail = "by remote control";
+      setSensed(DOOR_CLOSING, detail);
     }
   }
 
-  void setCurrent(int state, const char *reason, bool historyEntry = true, bool logLine = true) {
-    int prev = currentDoorState->getVal();
+  void setSensed(int state, const char *detail, bool historyEntry = true) {
+    int prev = sensed;
     if (prev == state) return;
-    float seconds = (millis() - stateSince) / 1000.0;
-    currentDoorState->setVal(state);
-    stateSince = millis();
-    if (logLine) diagLog("State -> %s (%s)", doorStateName(state), reason);
+    unsigned long now = millis();
 
-    // Travel times: only movements from one end position to the other count
+    // Length of the movement that just ended: up to its last edge when the
+    // gate came to rest, up to now when it changed direction.
+    bool cameToRest = moving(prev) && !moving(state);
+    float moved = ((cameToRest ? lastEdgeTime : now) - sensedSince) / 1000.0f;
+    if (moved < 0) moved = 0;
+
+    // Position estimate
+    if (prev == DOOR_OPENING) pos += moved / (oneWing ? GATE_WING_SECONDS : GATE_OPEN_SECONDS);
+    if (prev == DOOR_CLOSING) pos -= moved / GATE_CLOSE_SECONDS;
+    if (pos > 0.97f) pos = 0.97f;
+    if (pos < 0.03f) pos = 0.03f;
+    if (state == DOOR_OPEN) pos = 1;
+    if (state == DOOR_CLOSED) pos = 0;
+
+    diagLog("State -> %s (%s)", doorStateName(state), detail);
+
+    // Travel times: only undisturbed movements of both wings from one end
+    // position to the other count
     if (state == DOOR_OPENING) {
-      fullTravel = prev == DOOR_CLOSED;
+      fullTravel = prev == DOOR_CLOSED && !oneWing;
     } else if (state == DOOR_CLOSING) {
-      fullTravel = prev == DOOR_OPEN;
+      fullTravel = prev == DOOR_OPEN && !oneWing;
     } else if (fullTravel && ((state == DOOR_OPEN && prev == DOOR_OPENING) ||
                               (state == DOOR_CLOSED && prev == DOOR_CLOSING))) {
       int which = state == DOOR_OPEN ? 0 : 1;
-      statsRecordTravel(which, seconds);
-      diagLog("%s took %.1f s (typical %.1f s)", which ? "Closing" : "Opening", seconds,
-              statsTravel(which, seconds));
+      statsRecordTravel(which, moved);
+      diagLog("%s took %.1f s (typical %.1f s)", which ? "Closing" : "Opening", moved,
+              statsTravel(which, moved));
     }
-    if (state != DOOR_OPENING) openingReal = false;
+
+    sensed = state;
+    sensedChangedAt = now;
+    // A movement that starts from rest began with the first edge of its burst
+    sensedSince = (moving(state) && !moving(prev)) ? burstStart : now;
 
     // A warning ends when the gate is closed again; "still open" also ends
-    // as soon as the gate starts to close.
-    if (state == DOOR_CLOSED || (state == DOOR_CLOSING && warning == WARN_STUCK_OPEN)) clearWarning();
-    if (historyEntry) diagEvent(doorStateLabel(state), reason);
+    // as soon as the gate moves.
+    if (state == DOOR_CLOSED || (moving(state) && warning == WARN_STUCK_OPEN)) clearWarning();
+    if (state == DOOR_CLOSED) oneWing = false;
+
+    // Remember the resting state across restarts (see the constructor)
+    if (!moving(state) && state != savedRest) {
+      savedRest = state;
+      prefs.putUChar("rest", state);
+      if (state == DOOR_STOPPED) prefs.putUChar("pos", (uint8_t)(pos * 100));
+    }
+
+    if (historyEntry) diagEvent(doorStateLabel(state), detail);
   }
 
-  // A pulse sent from this device on another relay: counts as "from here"
-  // for source detection and for the still-open warning.
-  void notePulse() {
-    relayEver = true;
-    relayOnTime = millis();
-  }
-
-  void pulseRelay() {
-    // Non-blocking: loop() switches the relay off again, so the sensor keeps
-    // being read while the relay is on.
-    diagLog(">>> RELAY PULSE");
-    digitalWrite(relayPin, HIGH);
-    relayOn = true;
+  // One pulse on the STEP BY STEP relay, or on the AUX relay. Non-blocking:
+  // loop() switches the relay off again, so the sensor keeps being read.
+  void pulse(bool aux) {
+    diagLog(">>> RELAY PULSE (%s) - gate %s", aux ? "AUX, one wing" : "step-by-step", doorStateName(sensed));
+    digitalWrite(aux ? auxPin : relayPin, HIGH);
+    if (aux) auxOn = true; else relayOn = true;
     relayEver = true;
     relayOnTime = millis();
   }

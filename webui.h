@@ -44,7 +44,7 @@ h1{margin:0;font-size:18px;font-weight:650;letter-spacing:-.01em}
 
 .hero{--accent:var(--mute);padding:22px 20px 20px;text-align:center;transition:opacity .3s}
 .hero[data-state=closed]{--accent:var(--green)}
-.hero[data-state=open]{--accent:var(--amber)}
+.hero[data-state=open],.hero[data-state=stopped]{--accent:var(--amber)}
 .hero[data-state=opening],.hero[data-state=closing]{--accent:var(--blue)}
 .hero.stale{opacity:.5}
 .gate{display:block;width:100%;max-width:300px;height:auto;margin:0 auto 6px}
@@ -448,12 +448,19 @@ function renderFast() {
     } else {
       detail = 'Open for ' + dur(age);
     }
+    if (d.wing) detail += (detail ? ' - ' : '') + 'one wing';
   } else if (s === 'OPENING') {
-    prog = Math.min(.97, age / d.tOpen); open = prog;
-    detail = age < d.tOpen ? 'About ' + Math.ceil(d.tOpen - age) + ' s left' : 'Almost open';
+    var p0 = d.pos || 0, needO = (1 - p0) * d.tOpen;
+    open = Math.min(.97, p0 + age / d.tOpen); prog = open;
+    detail = age < needO ? 'About ' + Math.ceil(needO - age) + ' s left' : 'Almost open';
+    if (d.wing) detail += ' - one wing';
   } else if (s === 'CLOSING') {
-    prog = Math.min(.97, age / d.tClose); open = 1 - prog;
-    detail = age < d.tClose ? 'About ' + Math.ceil(d.tClose - age) + ' s left' : 'Almost closed';
+    var p1 = d.pos == null ? 1 : d.pos, needC = p1 * d.tClose;
+    open = Math.max(.03, p1 - age / d.tClose); prog = 1 - open;
+    detail = age < needC ? 'About ' + Math.ceil(needC - age) + ' s left' : 'Almost closed';
+  } else if (s === 'STOPPED') {
+    open = d.pos || .5; prog = open;
+    detail = 'Stopped partway for ' + dur(age) + ' - will not close by itself';
   }
   text('detail', detail || String.fromCharCode(160));
   $('warn').hidden = !d.warn;

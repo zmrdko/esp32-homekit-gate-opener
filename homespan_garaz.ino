@@ -11,9 +11,6 @@
 #define RELAY2_PIN          26    // Relay 2: AUX input (terminal 16), partial open = one wing
 #define SENSOR_PIN          25    // Gate status signal
 
-// Measuring build: test switches for both relays, and the garage door tile
-// only opens a fully closed gate. Remove once the new door logic is written.
-#define MEASURING_BUILD
 
 // HomeKit CurrentDoorState / TargetDoorState values
 enum { DOOR_OPEN = 0, DOOR_CLOSED = 1, DOOR_OPENING = 2, DOOR_CLOSING = 3, DOOR_STOPPED = 4 };
@@ -43,9 +40,7 @@ static const char *doorStateLabel(int state) {
 }
 
 #include "door.h"
-#ifdef MEASURING_BUILD
-#include "testpulse.h"
-#endif
+#include "tiles.h"
 
 GarageDoor *garageDoor = nullptr;
 
@@ -53,17 +48,18 @@ GarageDoor *garageDoor = nullptr;
 void doorStatusJson(String &out) {
   if (!garageDoor) return;
   unsigned long now = millis();
-  char buf[340];
+  char buf[380];
   // Travel times: measured on this gate once available, defaults until then
   snprintf(buf, sizeof(buf),
            "\"state\":\"%s\",\"target\":\"%s\",\"stateAge\":%.1f,\"relayAge\":%.1f,"
-           "\"tOpen\":%.1f,\"tClose\":%.1f,\"tAuto\":%.1f,\"tAutoPulse\":%.1f,\"warn\":\"%s\"",
+           "\"tOpen\":%.1f,\"tClose\":%.1f,\"tAuto\":%.1f,\"tAutoPulse\":%.1f,\"pos\":%.2f,\"wing\":%d,\"warn\":\"%s\"",
            doorStateName(garageDoor->currentDoorState->getVal()),
            garageDoor->targetDoorState->getVal() == TARGET_OPEN ? "OPEN" : "CLOSED",
            (now - garageDoor->stateSince) / 1000.0,
-           garageDoor->relayEver ? (now - garageDoor->relayOnTime) / 1000.0 : -1.0,
+           -1.0,   // a pulse no longer restarts the auto-close timer
            statsTravel(0, GATE_OPEN_SECONDS), statsTravel(1, GATE_CLOSE_SECONDS),
-           GATE_AUTOCLOSE_SECONDS, GATE_AUTOCLOSE_PULSE_S, garageDoor->warningText());
+           GATE_AUTOCLOSE_SECONDS, GATE_AUTOCLOSE_PULSE_S, garageDoor->pos, garageDoor->oneWing ? 1 : 0,
+           garageDoor->warningText());
   out += buf;
 }
 
@@ -133,12 +129,11 @@ void setup() {
       new Characteristic::Identify();
 
     // Add the garage door service
-    garageDoor = new GarageDoor(RELAY_PIN, SENSOR_PIN);
+    garageDoor = new GarageDoor(RELAY_PIN, RELAY2_PIN, SENSOR_PIN);
 
-#ifdef MEASURING_BUILD
-    new TestPulse(garageDoor, RELAY_PIN, "Test step-by-step", true);
-    new TestPulse(garageDoor, RELAY2_PIN, "Test one wing", false);
-#endif
+    // Extra tiles: stop a moving gate, open one wing
+    new GateTile(garageDoor, TILE_STOP, "Stop gate");
+    new GateTile(garageDoor, TILE_ONE_WING, "One wing");
 
   // Sensor diagnostics (pin is configured by GarageDoor above)
   diagDoorJsonFn = doorStatusJson;
