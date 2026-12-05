@@ -246,19 +246,31 @@ struct GarageDoor : Service::GarageDoorOpener {
     return true;
   }
 
-  // "One wing" tile. The AUX input opens one wing only from fully closed.
+  // "One wing" tile: a pulse on the AUX input. From fully closed it opens
+  // one wing; in any other state the controller treats it like the
+  // step-by-step input, so the tile then stops or reverses the gate.
   void requestOneWing() {
-    if (sensed != DOOR_CLOSED || goal != GOAL_NONE) {
-      diagLog("HomeKit: one wing requested, gate is %s - only possible when closed, no pulse",
-              doorStateName(sensed));
+    if (goal != GOAL_NONE) {
+      diagLog("HomeKit: one wing tapped - still working on the last request, ignored");
       return;
     }
-    diagLog("HomeKit: one wing requested");
-    diagEvent("One wing requested", "Apple Home");
-    oneWing = true;
-    startGoal(GOAL_OPEN, true);
+    if (sensed == DOOR_CLOSED) {
+      diagLog("HomeKit: one wing requested");
+      diagEvent("One wing requested", "Apple Home");
+      oneWing = true;
+      startGoal(GOAL_OPEN, true);
+    } else if (moving(sensed)) {
+      diagLog("HomeKit: one wing tapped while %s - stop", doorStateName(sensed));
+      diagEvent("Stop requested", "Apple Home, One wing tile");
+      startGoal(GOAL_STOP, true);
+    } else {
+      // At rest and not closed: the next pulse reverses the last movement
+      bool open = sensed == DOOR_STOPPED && lastDir == DOOR_CLOSING;
+      diagLog("HomeKit: one wing tapped while %s - %s", doorStateName(sensed), open ? "open" : "close");
+      diagEvent(open ? "Open requested" : "Close requested", "Apple Home, One wing tile");
+      startGoal(open ? GOAL_OPEN : GOAL_CLOSE, true);
+    }
   }
-
   // Sends the next pulse of a request, or ends it
   void runGoal(unsigned long now) {
     if (goal == GOAL_NONE) return;
