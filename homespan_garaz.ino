@@ -7,8 +7,13 @@
 // Pin definitions
 #define STATUS_LED_PIN       2    // On-board LED (status)
 #define CONTROL_BUTTON_PIN   0    // On-board BOOT button (config)
-#define RELAY_PIN           27    // Gate "open" input (open-only: the gate closes on its own timer)
+#define RELAY_PIN           27    // Relay 1: STEP BY STEP input (terminal 15)
+#define RELAY2_PIN          26    // Relay 2: AUX input (terminal 16), partial open = one wing
 #define SENSOR_PIN          25    // Gate status signal
+
+// Measuring build: test switches for both relays, and the garage door tile
+// only opens a fully closed gate. Remove once the new door logic is written.
+#define MEASURING_BUILD
 
 // HomeKit CurrentDoorState / TargetDoorState values
 enum { DOOR_OPEN = 0, DOOR_CLOSED = 1, DOOR_OPENING = 2, DOOR_CLOSING = 3, DOOR_STOPPED = 4 };
@@ -38,6 +43,9 @@ static const char *doorStateLabel(int state) {
 }
 
 #include "door.h"
+#ifdef MEASURING_BUILD
+#include "testpulse.h"
+#endif
 
 GarageDoor *garageDoor = nullptr;
 
@@ -126,6 +134,11 @@ void setup() {
 
     // Add the garage door service
     garageDoor = new GarageDoor(RELAY_PIN, SENSOR_PIN);
+
+#ifdef MEASURING_BUILD
+    new TestPulse(garageDoor, RELAY_PIN, "Test step-by-step", true);
+    new TestPulse(garageDoor, RELAY2_PIN, "Test one wing", false);
+#endif
 
   // Sensor diagnostics (pin is configured by GarageDoor above)
   diagDoorJsonFn = doorStatusJson;

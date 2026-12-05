@@ -135,6 +135,16 @@ struct GarageDoor : Service::GarageDoorOpener {
     // The Home app can send the same request twice in quick succession
     bool justPulsed = relayEver && millis() - relayOnTime < COMMAND_GRACE_MS;
 
+#ifdef MEASURING_BUILD
+    // The relay is on the STEP BY STEP input now, where a pulse on a moving
+    // or open gate stops or closes it. Until the new logic is written, the
+    // garage door tile only opens a fully closed gate.
+    if (!(wantOpen && current == DOOR_CLOSED)) {
+      diagLog("HomeKit: %s tapped while %s - measuring build, no pulse", request, doorStateName(current));
+      return true;
+    }
+#endif
+
     if (current == DOOR_OPEN) {
       // Any tap on an open gate keeps it open longer: a pulse restarts the
       // gate's auto-close timer. loop() puts the target back to OPEN.
@@ -344,6 +354,13 @@ struct GarageDoor : Service::GarageDoorOpener {
     // as soon as the gate starts to close.
     if (state == DOOR_CLOSED || (state == DOOR_CLOSING && warning == WARN_STUCK_OPEN)) clearWarning();
     if (historyEntry) diagEvent(doorStateLabel(state), reason);
+  }
+
+  // A pulse sent from this device on another relay: counts as "from here"
+  // for source detection and for the still-open warning.
+  void notePulse() {
+    relayEver = true;
+    relayOnTime = millis();
   }
 
   void pulseRelay() {
