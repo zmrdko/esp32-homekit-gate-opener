@@ -55,10 +55,10 @@ enum { GOAL_NONE = 0, GOAL_OPEN = 1, GOAL_CLOSE = 2, GOAL_STOP = 3 };
 #define GATE_AUTOCLOSE_SECONDS   37.2   // reported open -> starts closing
 
 // Closing from a partly open position takes far longer than its share of a
-// full closing. Measured: 29 s from about 20 % open, 34 s from about 75 %,
-// 37.5 s from fully open. As a fraction of the full closing time:
-#define CLOSE_PART_BASE   0.71f
-#define CLOSE_PART_SLOPE  0.29f
+// full closing. Measured after openings of 1.6 / 2.0 / 4.6 s: closing took
+// 13.5 / 17 / 29 s, against 37.5 s from fully open (21.5 s of opening).
+// That follows full * (1 - exp(-position * CLOSE_PART_RATE)) closely.
+#define CLOSE_PART_RATE   6.5f
 #define GATE_AUTOCLOSE_PULSE_S   37.2   // kept for the web page
 
 struct GarageDoor : Service::GarageDoorOpener {
@@ -186,7 +186,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   // Expected duration of a closing that starts at position "from"
   static float closeSeconds(float from, float full) {
     if (from >= 0.99f) return full;
-    return full * (CLOSE_PART_BASE + CLOSE_PART_SLOPE * from);
+    return full * (1 - expf(-from * CLOSE_PART_RATE));
   }
 
   // Expected duration of the movement shown right now, 0 when at rest
