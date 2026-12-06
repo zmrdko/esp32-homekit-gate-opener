@@ -52,13 +52,14 @@ void doorStatusJson(String &out) {
   // Travel times: measured on this gate once available, defaults until then
   snprintf(buf, sizeof(buf),
            "\"state\":\"%s\",\"target\":\"%s\",\"stateAge\":%.1f,\"relayAge\":%.1f,"
-           "\"tOpen\":%.1f,\"tClose\":%.1f,\"tAuto\":%.1f,\"tAutoPulse\":%.1f,\"pos\":%.2f,\"need\":%.1f,\"wing\":%d,\"warn\":\"%s\"",
+           "\"tOpen\":%.1f,\"tClose\":%.1f,\"tAuto\":%.1f,\"tAutoPulse\":%.1f,\"pos\":%.2f,\"to\":%.2f,\"need\":%.1f,\"wing\":%d,\"warn\":\"%s\"",
            doorStateName(garageDoor->currentDoorState->getVal()),
            garageDoor->targetDoorState->getVal() == TARGET_OPEN ? "OPEN" : "CLOSED",
            (now - garageDoor->stateSince) / 1000.0,
            -1.0,   // a pulse no longer restarts the auto-close timer
            statsTravel(0, GATE_OPEN_SECONDS), statsTravel(1, GATE_CLOSE_SECONDS),
-           GATE_AUTOCLOSE_SECONDS, GATE_AUTOCLOSE_PULSE_S, garageDoor->pos,
+           garageDoor->pausing() ? (float)WING_PAUSE_SECONDS : GATE_AUTOCLOSE_SECONDS, GATE_AUTOCLOSE_PULSE_S,
+           garageDoor->pos, garageDoor->moveTarget(),
            garageDoor->moveSeconds(statsTravel(0, GATE_OPEN_SECONDS), statsTravel(1, GATE_CLOSE_SECONDS)),
            garageDoor->oneWing ? 1 : 0,
            garageDoor->warningText());

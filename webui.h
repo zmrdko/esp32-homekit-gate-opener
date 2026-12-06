@@ -439,19 +439,20 @@ function renderFast() {
   if (s === 'CLOSED') {
     detail = 'Closed for ' + dur(age);
   } else if (s === 'OPEN') {
-    open = 1;
+    open = d.pos > 0 && d.pos < 1 ? d.pos : 1;   // one wing can be open partway on purpose
     var left = d.tAuto - age;
     if (d.relayAge >= 0 && d.relayAge < d.stateAge) left = d.tAutoPulse - (d.relayAge + dt);
     if (left > 1) {
       detail = 'Closes by itself in about ' + Math.ceil(left) + ' s';
-      prog = Math.min(1, left / d.tAutoPulse);
+      prog = Math.min(1, left / d.tAuto);
     } else {
       detail = 'Open for ' + dur(age);
     }
     if (d.wing) detail += (detail ? ' - ' : '') + 'one wing';
   } else if (s === 'OPENING') {
     var p0 = d.pos || 0, needO = d.need || (1 - p0) * d.tOpen;
-    open = Math.min(.97, p0 + (1 - p0) * age / needO); prog = open;
+    var to = d.to || 1;
+    open = Math.min(Math.min(.97, to), p0 + (to - p0) * age / needO); prog = Math.min(.97, age / needO);
     detail = age < needO ? 'About ' + Math.ceil(needO - age) + ' s left' : 'Almost open';
     if (d.wing) detail += ' - one wing';
   } else if (s === 'CLOSING') {

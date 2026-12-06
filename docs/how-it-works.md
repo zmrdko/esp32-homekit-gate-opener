@@ -103,8 +103,14 @@ From a closed gate that opens one leaf. In every other state the controller trea
 AUX like step-by-step, so the tile stops a moving gate and closes or re-opens a
 resting one.
 
-With one leaf open, a step-by-step pulse would open the other leaf. A close request
-from the main tile therefore sends its first pulse to AUX in that case.
+The leaf is not opened all the way. After `WING_OPEN_SECONDS` (10 s) of opening the
+firmware stops it, which is enough to walk through and keeps the leaf away from its
+open stop. It then stands "Open" in the Home app, and after `WING_PAUSE_SECONDS`
+(40 s) the firmware closes it again. A tap in between takes over. With
+`WING_OPEN_SECONDS` set to 0 the leaf opens fully and the gate's own timer closes it.
+
+With one leaf fully open, a step-by-step pulse would open the other leaf. A close
+request from the main tile therefore sends its first pulse to AUX in that case.
 
 ### Stopped gates
 
@@ -116,6 +122,25 @@ A stopped gate never closes by itself; the controller's auto-close timer only ru
 after a complete opening. After 5 minutes stopped the firmware sends one close
 request ("Closing automatically" in the history). If the gate is still stopped a
 minute after that, a "Still open" warning is raised.
+
+### A gate that is stuck open
+
+When a leaf jams, the controller's current sensing stops the closing a few seconds
+after it starts. It tries once more after the pause time, stops again, runs the
+motors backwards for a second and gives up, with the status signal off. On this
+gate that happens now and then with the left leaf after it was opened all the way.
+
+The signal then looks like a closed gate. The firmware recognises two patterns as
+"stuck open" instead:
+
+- a closing that turns into about a second of opening and then steady HIGH;
+- a closing from a known position that ends in steady HIGH after less than 40 % of
+  the time it must take.
+
+It reports *Stopped*, raises the "Stuck open" warning and sends nothing: on this
+gate a jammed leaf cannot be closed by a command and has to be freed by hand. The
+automatic close is skipped while that warning is up. The controller opens on its
+next command, so the tile offers "open".
 
 ## Who moved the gate
 
@@ -148,13 +173,15 @@ and adds a red history entry.
 |---|---|---|
 | Reversed while opening | the gate goes from opening straight to closing; no command does that, the motors do it when they meet an obstacle | the gate is closed |
 | Still open | the gate has been open for 5 minutes (a blocked photocell keeps it from closing), or stopped for 6 minutes although the automatic close was sent | the gate moves |
+| Stuck open | the controller gave up closing, see above | the gate is closed |
 | Gate did not respond | a pulse was sent and the signal did not change within 5 seconds (history entry only) | |
 
 ## Measured travel times
 
 Each undisturbed movement of both leaves from one end position to the other is
 timed. The moving average is stored and used for the countdown on the status page.
-Partial movements, stopped movements and one-wing movements are not counted.
+Partial movements, stopped movements and one-wing movements are not counted, and
+neither is a time more than about 12 % shorter or 15 % longer than the default.
 
 ## Diagnostics
 
@@ -186,6 +213,9 @@ All in `door.h`:
 | `STUCK_OPEN_MS` | 300000 | Open this long raises "Still open" |
 | `AUTO_CLOSE_STOPPED_MS` | 300000 | Stopped this long: the device closes the gate |
 | `AUTO_CLOSE_WARN_MS` | 60000 | Still stopped this long after that raises "Still open" |
+| `WING_OPEN_SECONDS` | 10 | One wing from Apple Home is stopped after this long; 0 = open fully |
+| `WING_PAUSE_SECONDS` | 40 | A leaf stopped like that is closed again after this long |
+| `JAM_CLOSE_SHARE` | 0.4 | A closing that ends "closed" in less than this share of its expected time is a jam |
 | `CLOSE_PART_RATE` | 6.5 | Shape of the closing-time model |
 | `GATE_OPEN_SECONDS` etc. | measured | Travel times for the position estimate, and defaults for the page's countdown |
 

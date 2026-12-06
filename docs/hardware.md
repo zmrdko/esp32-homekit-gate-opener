@@ -99,6 +99,10 @@ Each relay contact switches one input of the controller against the common termi
 With one leaf fully open, a STEP BY STEP pulse opens the other leaf instead of
 closing the gate.
 
+If a leaf jams while closing, the controller stops it, tries once more after the
+pause time, then reverses for a second and gives up with the status signal off
+(manual, section 3.1). Its next command is always an opening.
+
 A gate that was **stopped partway does not close by itself**: the auto-close timer
 only runs after a complete opening. The firmware closes it after 5 minutes instead.
 

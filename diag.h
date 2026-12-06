@@ -150,14 +150,14 @@ static uint32_t diagEventSeq = 0;       // changes whenever the history changes
 static char diagClassify(const char *title, const char *detail) {
   if (!strncmp(title, "Restarted", 9)) return strstr(detail, "firmware") ? 'f' : 's';
   if (!strncmp(title, "Wi-Fi", 5)) return 'n';
-  if (!strcmp(title, "Still open") || !strcmp(title, "Reversed while opening") ||
+  if (!strcmp(title, "Still open") || !strcmp(title, "Reversed while opening") || !strcmp(title, "Stuck open") ||
       !strcmp(title, "Opening not verified") || !strcmp(title, "Gate did not respond")) return 'w';
   size_t len = strlen(title);
   if ((len > 10 && !strcmp(title + len - 10, " requested")) ||
       !strcmp(title, "Auto-close timer restarted")) return 'h';
   if (!strcmp(title, "Opening") || !strcmp(title, "Closing") || !strcmp(title, "Stopped")) {
     if (strstr(detail, "Apple Home")) return 'h';
-    if (strstr(detail, "re-opened")) return 'm';   // remote or photocell, not known which
+    if (strstr(detail, " or ")) return 'm';   // remote or something else, not known which
     if (strstr(detail, "remote")) return 'r';
   }
   return 'm';

@@ -63,8 +63,9 @@ Polled by the page once a second.
 | `door.stateAge` | seconds in the current state |
 | `door.relayAge` | always `-1`; kept for older versions of the page |
 | `door.tOpen`, `door.tClose` | typical travel times in seconds |
-| `door.tAuto`, `door.tAutoPulse` | auto-close delay after a complete opening (both the same) |
+| `door.tAuto`, `door.tAutoPulse` | seconds until an open gate closes: the gate's own delay, or the firmware's pause for a leaf opened partway |
 | `door.pos` | estimated position at the start of the current state, `0` closed to `1` open |
+| `door.to` | position the opening in progress is heading for; below `1` for a one-wing opening that will be stopped partway |
 | `door.need` | expected duration of the current movement in seconds, `0` at rest |
 | `door.wing` | `1` if the gate was opened with one wing only |
 | `door.warn` | warning text, empty if none |

@@ -27,12 +27,14 @@ behaviour measured on that gate. Other gates will need the pulse lengths adjuste
 - Appears in Apple Home as a garage door: Open, Opening, Closed, Closing, Stopped.
 - The tile works like the gate's own step-by-step button: a tap opens or closes the
   gate, and a tap while it is moving stops it.
-- A second tile, *One wing*, opens one leaf only, and stops or closes the gate the same way.
+- A second tile, *One wing*, opens one leaf far enough to walk through, closes it again
+  after a pause, and stops or closes the gate the same way.
 - Shows *Opening* or *Closing* the moment you tap, then verifies it against the gate's
   real signal. If the gate does not respond within 5 seconds, the state goes back to
   what the sensor shows.
 - Recognises movements started with the gate's remote control, including a stop partway.
 - A gate left stopped partway is closed automatically after 5 minutes.
+- Recognises a gate that is stuck open after the controller gave up closing, and warns.
 - Raises *Obstruction detected* while the gate stands stopped partway, when it reverses
   while opening, or when it stays open for more than 5 minutes.
 

@@ -41,8 +41,21 @@
 #define FULL_OPEN_POS    0.85f  // an opening that got this far counts as fully open
 #define AUTOCLOSE_MIN_S    30   // closing after at least this long open = the gate's own timer
 
+// "One wing" from Apple Home: the leaf is stopped after this many seconds of
+// opening, which is enough to walk through and keeps it away from its open
+// stop (where it sometimes jams). 0 = open the leaf all the way and leave
+// the closing to the gate's own timer.
+#define WING_OPEN_SECONDS  10
+#define WING_PAUSE_SECONDS 40   // a leaf stopped like that is closed again after this long
+
+// A closing that ends with the "closed" signal after less than this share of
+// its expected time did not close the gate: the controller gave up.
+#define JAM_CLOSE_SHARE  0.4f
+#define JAM_MIN_EXPECT_S  15    // ...judged only when the closing should have taken at least this long
+#define EARLY_STOP_S        6   // a stop this soon into a closing nobody here touched: remote or obstacle
+
 // Warnings: shown on the web page and as "obstruction detected" in Apple Home
-enum { WARN_NONE = 0, WARN_REVERSED = 1, WARN_STUCK_OPEN = 2 };
+enum { WARN_NONE = 0, WARN_REVERSED = 1, WARN_STUCK_OPEN = 2, WARN_JAMMED = 3 };
 
 // What a request is trying to reach
 enum { GOAL_NONE = 0, GOAL_OPEN = 1, GOAL_CLOSE = 2, GOAL_STOP = 3 };
@@ -97,6 +110,11 @@ struct GarageDoor : Service::GarageDoorOpener {
   bool oneWing = false;              // the gate was opened with one wing only
   bool autoCloseTried = false;       // the automatic close was already sent for this stop
   bool autoClosing = false;          // the request being carried out is that automatic close
+  bool wingClosing = false;          // ...and it closes a leaf that was opened partway on purpose
+  bool wingTimed = false;            // the one-wing opening in progress is stopped after WING_OPEN_SECONDS
+  bool wingPause = false;            // the leaf stands partway on purpose and is closed after the pause
+  int openedFrom = DOOR_CLOSED;      // state before the current/last opening
+  bool closeJudged = false;          // the closing in progress started from a well-known position
   int lastDir = DOOR_OPENING;        // direction of the last movement: the next pulse reverses it
 
   // Request being carried out: pulses are sent one at a time, each followed
@@ -119,6 +137,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   const char *warningText() {
     switch (warning) {
       case WARN_REVERSED:   return "Reversed while opening - possible obstruction";
+      case WARN_JAMMED:     return "Stuck open - closing failed, free the wing by hand";
       case WARN_STUCK_OPEN: return sensed == DOOR_STOPPED ? "Stopped partway for a long time"
                                                           : "Open much longer than usual - check the photocell";
     }
@@ -190,10 +209,20 @@ struct GarageDoor : Service::GarageDoorOpener {
   // Expected duration of the movement shown right now, 0 when at rest
   float moveSeconds(float fullOpen, float fullClose) {
     int shown = currentDoorState->getVal();
+    if (shown == DOOR_OPENING && wingTimed && oneWing) return WING_OPEN_SECONDS + 1;   // the stop takes about 1 s
     if (shown == DOOR_OPENING) return (1 - pos) * (oneWing ? GATE_WING_SECONDS : fullOpen);
     if (shown == DOOR_CLOSING) return closeSeconds(pos, fullClose);
     return 0;
   }
+
+  // Position the opening in progress is heading for
+  float moveTarget() {
+    if (wingTimed && oneWing) return (WING_OPEN_SECONDS + 1) / GATE_WING_SECONDS;
+    return 1;
+  }
+
+  // The leaf stands partway on purpose, waiting to be closed again
+  bool pausing() { return wingPause && sensed == DOOR_STOPPED && goal == GOAL_NONE; }
 
   static bool moving(int state) { return state == DOOR_OPENING || state == DOOR_CLOSING; }
 
@@ -217,7 +246,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   // ---------------------------------------------------------------- requests
 
   void startGoal(int g, bool aux) {
-    if (g != GOAL_CLOSE) autoClosing = false;
+    if (g != GOAL_CLOSE) autoClosing = wingClosing = false;
     goal = g;
     goalAux = aux;
     goalPulses = 0;
@@ -226,7 +255,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   }
 
   void endGoal() {
-    if (goal != GOAL_CLOSE) autoClosing = false;
+    if (goal != GOAL_CLOSE) autoClosing = wingClosing = false;
     goal = GOAL_NONE;
     goalAux = false;
     waiting = false;
@@ -247,7 +276,10 @@ struct GarageDoor : Service::GarageDoorOpener {
     bool wantOpen = targetDoorState->getNewVal() == TARGET_OPEN;
     int wanted = wantOpen ? GOAL_OPEN : GOAL_CLOSE;
 
-    autoClosing = false;
+    // A tap takes over from anything automatic
+    autoClosing = wingClosing = false;
+    wingTimed = wingPause = false;
+    autoCloseTried = false;
     if (goal != GOAL_NONE && goalReached()) endGoal();
     if (goal != GOAL_NONE && goal != GOAL_STOP && goal != wanted) {
       diagLog("HomeKit: tapped before the gate reacted - will stop it as soon as it moves");
@@ -285,7 +317,9 @@ struct GarageDoor : Service::GarageDoorOpener {
   // one wing; in any other state the controller treats it like the
   // step-by-step input, so the tile then stops or reverses the gate.
   void requestOneWing() {
-    autoClosing = false;
+    autoClosing = wingClosing = false;
+    wingTimed = wingPause = false;
+    autoCloseTried = false;
     if (goal != GOAL_NONE && goalReached()) endGoal();
     if (goal != GOAL_NONE) {
       if (goal == GOAL_STOP) return;
@@ -298,6 +332,7 @@ struct GarageDoor : Service::GarageDoorOpener {
       diagLog("HomeKit: one wing requested");
       diagEvent("One wing requested", "Apple Home");
       oneWing = true;
+      wingTimed = WING_OPEN_SECONDS > 0;
       startGoal(GOAL_OPEN, true);
     } else if (moving(sensed)) {
       diagLog("HomeKit: one wing tapped while %s - stop", doorStateName(sensed));
@@ -325,7 +360,7 @@ struct GarageDoor : Service::GarageDoorOpener {
         diagLog("Gate did NOT react within %d s - request dropped", COMMAND_GRACE_MS / 1000);
         diagEvent("Gate did not respond", goal == GOAL_OPEN ? "open requested" :
                                            goal == GOAL_CLOSE ? "close requested" : "stop requested");
-        if (sensed == DOOR_CLOSED) oneWing = false;
+        if (sensed == DOOR_CLOSED) oneWing = wingTimed = false;
         pendingStop = false;
         endGoal();
         return;
@@ -402,7 +437,27 @@ struct GarageDoor : Service::GarageDoorOpener {
     // A stopped gate is closed from here once; the warning follows if that
     // did not help.
     long resting = (long)(millis() - sensedChangedAt);
-    if (sensed == DOOR_STOPPED && !autoCloseTried && goal == GOAL_NONE && resting > (long)AUTO_CLOSE_STOPPED_MS) {
+
+    // One wing opened from here: far enough for walking through
+    if (wingTimed && oneWing && sensed == DOOR_OPENING && goal == GOAL_NONE &&
+        millis() - sensedSince >= WING_OPEN_SECONDS * 1000UL) {
+      wingTimed = false;
+      wingPause = true;
+      diagLog("One wing open for %d s - stopping it there", WING_OPEN_SECONDS);
+      startGoal(GOAL_STOP, true);
+    }
+    // ...and after the pause it is closed again
+    if (pausing() && resting > WING_PAUSE_SECONDS * 1000L) {
+      wingPause = false;
+      autoClosing = wingClosing = true;
+      diagLog("One wing was open for %d s - closing it", WING_PAUSE_SECONDS);
+      diagEvent("Closing automatically", "one wing, pause is over");
+      startGoal(GOAL_CLOSE, true);
+    }
+
+    // A jammed gate is not pulsed from here: it has to be freed by hand
+    if (sensed == DOOR_STOPPED && !autoCloseTried && goal == GOAL_NONE && warning != WARN_JAMMED &&
+        !wingPause && resting > (long)AUTO_CLOSE_STOPPED_MS) {
       autoCloseTried = true;
       autoClosing = true;
       diagLog("Stopped for %d min - closing automatically", AUTO_CLOSE_STOPPED_MS / 60000);
@@ -426,6 +481,8 @@ struct GarageDoor : Service::GarageDoorOpener {
     int shown = sensed;
     if (goal == GOAL_OPEN && sensed != DOOR_OPEN) shown = DOOR_OPENING;
     if (goal == GOAL_CLOSE && sensed != DOOR_CLOSED) shown = DOOR_CLOSING;
+    // A leaf opened partway on purpose is simply "open"
+    if (pausing()) shown = DOOR_OPEN;
 
     if (currentDoorState->getVal() != shown) {
       currentDoorState->setVal(shown);
@@ -438,7 +495,7 @@ struct GarageDoor : Service::GarageDoorOpener {
 
     // The Home app has no wording for a stopped door and shows it as open,
     // so a gate standing partway is flagged as "obstructed", like a warning.
-    bool obstructed = warning != WARN_NONE || sensed == DOOR_STOPPED;
+    bool obstructed = warning != WARN_NONE || shown == DOOR_STOPPED;
     if (obstructionDetected->getVal() != obstructed) obstructionDetected->setVal(obstructed);
     if (targetDoorState->getVal() != target) targetDoorState->setVal(target);
   }
@@ -451,19 +508,34 @@ struct GarageDoor : Service::GarageDoorOpener {
         float reached = pos + moved / (oneWing ? GATE_WING_SECONDS : GATE_OPEN_SECONDS);
         bool own = ownPulseInMove();
         if (reached < (own ? 0.97f : FULL_OPEN_POS)) {
-          setSensed(DOOR_STOPPED, own ? "by Apple Home, while opening" : "by remote control, while opening");
+          setSensed(DOOR_STOPPED, wingPause ? "one wing, far enough to walk through" :
+                                  own ? "by Apple Home, while opening" : "by remote control, while opening");
         } else {
           setSensed(DOOR_OPEN, oneWing ? "one wing" : "steady LOW");
         }
       } else if (sensed == DOOR_CLOSING) {
         // Closing never ends with the "open" signal unless the gate was stopped
-        setSensed(DOOR_STOPPED, ownPulseInMove() ? "by Apple Home, while closing" : "by remote control, while closing");
+        float moved = (lastEdgeTime - sensedSince) / 1000.0f;
+        setSensed(DOOR_STOPPED, ownPulseInMove() ? "by Apple Home, while closing" :
+                                moved < EARLY_STOP_S ? "right after starting to close, remote or obstacle" :
+                                "by remote control, while closing");
       } else if (sensed == DOOR_CLOSED && now - lastEdgeTime > LOW_TRUST_MS) {
         setSensed(DOOR_OPEN, "steady LOW, no opening pulses seen");
       }
     } else {
       if (sensed == DOOR_CLOSING) {
-        setSensed(DOOR_CLOSED, "steady HIGH");
+        // The signal also goes off when the controller gives up on a closing
+        float moved = (lastEdgeTime - sensedSince) / 1000.0f;
+        float expected = closeSeconds(pos, GATE_CLOSE_SECONDS);
+        if (closeJudged && expected >= JAM_MIN_EXPECT_S && moved < expected * JAM_CLOSE_SHARE) {
+          setJammed("closing ended far too early");
+        } else {
+          setSensed(DOOR_CLOSED, "steady HIGH");
+        }
+      } else if (sensed == DOOR_OPENING && openedFrom != DOOR_CLOSED) {
+        // A closing that turned into a second of opening and then "signal
+        // off": the controller met an obstacle twice and gave up (manual 3.1)
+        setJammed("closing failed twice");
       } else if (sensed == DOOR_OPENING) {
         // Opening pulses that end in "closed": a short blip of the signal
         setSensed(DOOR_CLOSED, "signal back to HIGH after opening pulses", false);
@@ -544,8 +616,10 @@ struct GarageDoor : Service::GarageDoorOpener {
     } else {
       const char *detail;
       float restedFor = (millis() - sensedChangedAt) / 1000.0f;
-      if (autoClosing) detail = "automatic, was stopped";
+      if (autoClosing) detail = wingClosing ? "automatic, one wing" : "automatic, was stopped";
       else if (own) detail = "by Apple Home";
+      else if (prev == DOOR_STOPPED && lastDir == DOOR_CLOSING && restedFor >= AUTOCLOSE_MIN_S && restedFor < 50)
+        detail = "by itself, second attempt";
       else if (prev == DOOR_OPEN && restedFor >= AUTOCLOSE_MIN_S) detail = "by itself, auto-close";
       else detail = "by remote control";
       setSensed(DOOR_CLOSING, detail);
@@ -581,17 +655,31 @@ struct GarageDoor : Service::GarageDoorOpener {
       fullTravel = prev == DOOR_OPEN && !oneWing;
     } else if (fullTravel && ((state == DOOR_OPEN && prev == DOOR_OPENING) ||
                               (state == DOOR_CLOSED && prev == DOOR_CLOSING))) {
+      // ...and only plausible ones: after a jam the gate "opens" in a few seconds
       int which = state == DOOR_OPEN ? 0 : 1;
-      statsRecordTravel(which, moved);
-      diagLog("%s took %.1f s (typical %.1f s)", which ? "Closing" : "Opening", moved,
-              statsTravel(which, moved));
+      float usual = which ? GATE_CLOSE_SECONDS : GATE_OPEN_SECONDS;
+      if (moved > usual * 0.88f && moved < usual * 1.15f) {
+        statsRecordTravel(which, moved);
+        diagLog("%s took %.1f s (typical %.1f s)", which ? "Closing" : "Opening", moved,
+                statsTravel(which, moved));
+      } else {
+        diagLog("%s took %.1f s - not a full travel, not counted", which ? "Closing" : "Opening", moved);
+      }
     }
+    if (state == DOOR_OPENING) openedFrom = prev;
+    // Fully open, or stopped while opening: the position is known well enough
+    // to tell how long the closing must take
+    if (state == DOOR_CLOSING) closeJudged = prev == DOOR_OPEN || (prev == DOOR_STOPPED && lastDir == DOOR_OPENING);
+    if (state != DOOR_OPENING) wingTimed = false;
+    if (state != DOOR_STOPPED) wingPause = false;
 
     sensed = state;
     sensedChangedAt = now;
     if (moving(state)) lastDir = state;
-    if (state != DOOR_STOPPED) autoCloseTried = false;
-    if (state == DOOR_CLOSED) autoClosing = false;
+    // The automatic close is tried once per stop; a movement it started
+    // itself does not earn another try.
+    if (state == DOOR_OPEN || state == DOOR_CLOSED || (moving(state) && !autoClosing)) autoCloseTried = false;
+    if (!moving(state)) autoClosing = wingClosing = false;
     // A movement that starts from rest began with the first edge of its burst
     sensedSince = (moving(state) && !moving(prev)) ? burstStart : now;
 
@@ -608,6 +696,17 @@ struct GarageDoor : Service::GarageDoorOpener {
     }
 
     if (historyEntry) diagEvent(doorStateLabel(state), detail);
+  }
+
+  // The controller gave up closing and the gate stands open. It cannot be
+  // closed by a command (measured: the wing has to be pulled free by hand),
+  // so nothing is sent; the state and the warning tell the user.
+  void setJammed(const char *detail) {
+    setSensed(DOOR_STOPPED, detail);
+    lastDir = DOOR_CLOSING;    // the controller opens on its next command, so the tile offers "open"
+    autoCloseTried = true;
+    standbyNoted = true;
+    setWarning(WARN_JAMMED, "Stuck open", "closing failed, free the wing by hand");
   }
 
   // One pulse on the STEP BY STEP relay, or on the AUX relay. Non-blocking:
