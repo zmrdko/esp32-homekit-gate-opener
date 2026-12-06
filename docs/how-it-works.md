@@ -103,7 +103,7 @@ From a closed gate that opens one leaf. In every other state the controller trea
 AUX like step-by-step, so the tile stops a moving gate and closes or re-opens a
 resting one.
 
-The leaf is not opened all the way. After `WING_OPEN_SECONDS` (10 s) of opening the
+The leaf is not opened all the way. After `WING_OPEN_SECONDS` (15 s) of opening the
 firmware stops it, which is enough to walk through and keeps the leaf away from its
 open stop. It then stands "Open" in the Home app, and after `WING_PAUSE_SECONDS`
 (40 s) the firmware closes it again. A tap in between takes over. With
@@ -213,7 +213,7 @@ All in `door.h`:
 | `STUCK_OPEN_MS` | 300000 | Open this long raises "Still open" |
 | `AUTO_CLOSE_STOPPED_MS` | 300000 | Stopped this long: the device closes the gate |
 | `AUTO_CLOSE_WARN_MS` | 60000 | Still stopped this long after that raises "Still open" |
-| `WING_OPEN_SECONDS` | 10 | One wing from Apple Home is stopped after this long; 0 = open fully |
+| `WING_OPEN_SECONDS` | 15 | One wing from Apple Home is stopped after this long; 0 = open fully |
 | `WING_PAUSE_SECONDS` | 40 | A leaf stopped like that is closed again after this long |
 | `JAM_CLOSE_SHARE` | 0.4 | A closing that ends "closed" in less than this share of its expected time is a jam |
 | `CLOSE_PART_RATE` | 6.5 | Shape of the closing-time model |
