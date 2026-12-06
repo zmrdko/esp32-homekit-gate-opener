@@ -260,7 +260,7 @@ function poll() {
 
 // Things that only change when new data arrives
 function renderSlow() {
-  text('sub', st.ip + ' - firmware ' + st.build.replace(/\s+/g, ' '));
+  text('sub', st.ip + ' - firmware ' + (st.version ? st.version + ', built ' : '') + st.build.replace(/\s+/g, ' '));
   text('wifi', st.rssi + ' dBm');
   text('wifi2', st.rssi > -60 ? 'good signal' : st.rssi > -72 ? 'fair signal' : 'weak signal');
   text('mem', Math.round(st.heap / 1024) + ' kB');

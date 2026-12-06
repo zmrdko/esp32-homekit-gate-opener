@@ -1,5 +1,6 @@
 #include "HomeSpan.h"
 #include "SpanRollback.h"   // new OTA sketches stay "unverified" until markSketchOK() is called
+#include "version.h"
 #include "diag.h"
 
 #define WATCHDOG_SECONDS 20  // reboot if HomeSpan polling stalls for this long
@@ -128,7 +129,7 @@ void setup() {
       new Characteristic::Manufacturer("HomeSpan");
       new Characteristic::SerialNumber("GDO-234567");
       new Characteristic::Model("ESP32-GDO");
-      new Characteristic::FirmwareRevision("1.0");
+      new Characteristic::FirmwareRevision(FW_VERSION);
       new Characteristic::Identify();
 
     // Add the garage door service
@@ -139,7 +140,7 @@ void setup() {
 
   // Sensor diagnostics (pin is configured by GarageDoor above)
   diagDoorJsonFn = doorStatusJson;
-  diagLog("Firmware built " __DATE__ " " __TIME__);
+  diagLog("Firmware " FW_VERSION ", built " __DATE__ " " __TIME__);
   diagBegin(SENSOR_PIN);
 
   Serial.println("\nGarage Door Opener ready!");

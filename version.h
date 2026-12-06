@@ -1,0 +1,16 @@
+// Firmware version, shown on the status page, in the log and in Apple Home
+// (accessory details). Raise it with every build that goes onto the gate:
+//
+//   major  the wiring or the way the gate is driven changed
+//   minor  a new function
+//   patch  a fix or a changed setting
+//
+// History:
+//   1.x    one relay on an open-only input
+//   2.0.0  two relays: step-by-step (open/stop/close) and AUX (one wing)
+//   2.1.0  one wing opens partway and is closed again; stuck-open detection
+//   2.1.1  one wing opens for 10 s; version number
+
+#pragma once
+
+#define FW_VERSION "2.1.1"

@@ -90,6 +90,7 @@ Step-by-step instructions, including prebuilt firmware and updates over Wi-Fi, a
 | `homespan_garaz.ino` | Sketch: HomeSpan setup, accessory definition |
 | `door.h` | Door logic (the HomeKit garage door service) |
 | `tiles.h` | The *One wing* tile |
+| `version.h` | Firmware version number and its history |
 | `diag.h` | Signal capture, log, history, flash storage, web server |
 | `stats.h` | Usage counters and measured travel times |
 | `webui.h` | The status page (one self-contained HTML document) |

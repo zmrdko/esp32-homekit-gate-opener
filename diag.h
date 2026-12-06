@@ -611,7 +611,7 @@ static void diagHandleStatus() {
            diagClockSet ? (unsigned long)time(nullptr) : 0UL, diagFsOk ? "true" : "false",
            (unsigned long)diagEventSeq, (unsigned long)statsSeq);
   out += buf;
-  out += "\"ip\":\"" + WiFi.localIP().toString() + "\",\"build\":\"" DIAG_BUILD "\",";
+  out += "\"ip\":\"" + WiFi.localIP().toString() + "\",\"version\":\"" FW_VERSION "\",\"build\":\"" DIAG_BUILD "\",";
 
   out += "\"door\":{";
   if (diagDoorJsonFn) diagDoorJsonFn(out);

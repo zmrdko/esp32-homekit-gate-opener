@@ -45,7 +45,7 @@
 // opening, which is enough to walk through and keeps it away from its open
 // stop (where it sometimes jams). 0 = open the leaf all the way and leave
 // the closing to the gate's own timer.
-#define WING_OPEN_SECONDS  15
+#define WING_OPEN_SECONDS  10
 #define WING_PAUSE_SECONDS 40   // a leaf stopped like that is closed again after this long
 
 // A closing that ends with the "closed" signal after less than this share of

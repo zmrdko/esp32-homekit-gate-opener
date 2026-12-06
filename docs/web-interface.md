@@ -57,7 +57,7 @@ Polled by the page once a second.
 | `clock` | device clock as Unix time, `0` if not set |
 | `storage` | `true` if flash storage is available |
 | `evSeq`, `statSeq` | change whenever history or counters change |
-| `ip`, `build` | address and firmware build time |
+| `ip`, `version`, `build` | address, firmware version (`version.h`) and build time |
 | `door.state` | `OPEN`, `CLOSED`, `OPENING`, `CLOSING`, `STOPPED` |
 | `door.target` | `OPEN` or `CLOSED` |
 | `door.stateAge` | seconds in the current state |
