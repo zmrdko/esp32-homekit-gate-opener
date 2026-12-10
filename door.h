@@ -48,10 +48,21 @@
 #define WING_OPEN_SECONDS  10
 #define WING_PAUSE_SECONDS 40   // a leaf stopped like that is closed again after this long
 // When such a leaf is closing and the photocell trips, the controller would
-// open it all the way. It is stopped instead, once the re-opening has lasted
-// this long (the controller's own 1 s reversal after a jam must not be met
-// with a pulse), and the pause starts again.
+// open it all the way. It is stopped where it stood during the pause instead,
+// and the pause starts again. How far it had closed is estimated from the
+// time: closing from the pause position takes WING_CLOSE_SECONDS (measured
+// with a 10 s opening: 23.6 to 25.7 s; refined from real closings while the
+// device runs). The stop is never sent before WING_RESTOP_MS of re-opening,
+// because the controller's own 1 s reversal after a jam must not be met
+// with a pulse.
+#define WING_CLOSE_SECONDS 25.0
 #define WING_RESTOP_MS   1200
+// Measured delays: a reversal is recognised this long after the closing
+// really ended / after the opening really began, and a stop pulse takes
+// this long to act.
+#define REVERSE_LAG_S    1.4f
+#define OPEN_LEAD_S      0.84f
+#define STOP_LAG_S       0.9f
 
 // A closing that ends with the "closed" signal after less than this share of
 // its expected time did not close the gate: the controller gave up.
@@ -123,6 +134,10 @@ struct GarageDoor : Service::GarageDoorOpener {
   bool wingSession = false;          // one wing was opened partway from here and has not been closed since
   bool wingRestop = false;           // that leaf is re-opening by itself and will be stopped
   bool wingHeld = false;             // the stop in progress is such a stop
+  float wingPos = 0;                 // where the leaf stood during the pause
+  float wingCloseS = WING_CLOSE_SECONDS;  // closing time from there
+  bool wingCloseFull = false;        // the closing in progress started there
+  float moveLead = 0;                // the opening in progress began this long before it was recognised
   int lastDir = DOOR_OPENING;        // direction of the last movement: the next pulse reverses it
 
   // Request being carried out: pulses are sent one at a time, each followed
@@ -219,6 +234,8 @@ struct GarageDoor : Service::GarageDoorOpener {
     int shown = currentDoorState->getVal();
     if (shown == DOOR_OPENING && wingTimed && oneWing) return WING_OPEN_SECONDS + 1;   // the stop takes about 1 s
     if (shown == DOOR_OPENING) return (1 - pos) * (oneWing ? GATE_WING_SECONDS : fullOpen);
+    if (shown == DOOR_OPENING && wingRestop) return (wingPos - pos) * GATE_WING_SECONDS;
+    if (shown == DOOR_CLOSING && wingSession && wingPos > 0) return wingCloseS * pos / wingPos;
     if (shown == DOOR_CLOSING) return closeSeconds(pos, fullClose);
     return 0;
   }
@@ -226,6 +243,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   // Position the opening in progress is heading for
   float moveTarget() {
     if (wingTimed && oneWing) return (WING_OPEN_SECONDS + 1) / GATE_WING_SECONDS;
+    if (wingRestop) return wingPos;
     return 1;
   }
 
@@ -456,13 +474,18 @@ struct GarageDoor : Service::GarageDoorOpener {
       startGoal(GOAL_STOP, true);
     }
     // The leaf was closing and the controller turned it around (photocell):
-    // stop it so it does not open all the way, and start the pause again
-    if (wingRestop && sensed == DOOR_OPENING && millis() - sensedSince >= WING_RESTOP_MS &&
-        millis() - lastEdgeTime < 600) {
-      wingRestop = false;
-      wingPause = wingHeld = true;
-      diagLog("One wing is re-opening - stopping it, it will be closed again after the pause");
-      startGoal(GOAL_STOP, true);
+    // let it open back to where it stood during the pause, stop it there
+    // and start the pause again
+    if (wingRestop && sensed == DOOR_OPENING && millis() - lastEdgeTime < 600) {
+      float needS = (wingPos - pos) * GATE_WING_SECONDS - OPEN_LEAD_S - STOP_LAG_S;
+      unsigned long waitMs = needS * 1000 > WING_RESTOP_MS ? (unsigned long)(needS * 1000) : WING_RESTOP_MS;
+      if (millis() - sensedSince >= waitMs) {
+        wingRestop = false;
+        wingPause = wingHeld = true;
+        diagLog("One wing re-opened from %d%% back to its %d%% - stopping it there", (int)(pos * 100),
+                (int)(wingPos * 100));
+        startGoal(GOAL_STOP, true);
+      }
     }
     // ...and after the pause it is closed again
     if (pausing() && resting > WING_PAUSE_SECONDS * 1000L) {
@@ -659,8 +682,14 @@ struct GarageDoor : Service::GarageDoorOpener {
     if (moved < 0) moved = 0;
 
     // Position estimate
-    if (prev == DOOR_OPENING) pos += moved / (oneWing ? GATE_WING_SECONDS : GATE_OPEN_SECONDS);
-    if (prev == DOOR_CLOSING) pos *= 1 - moved / closeSeconds(pos, GATE_CLOSE_SECONDS);
+    if (prev == DOOR_OPENING) pos += (moved + moveLead) / (oneWing ? GATE_WING_SECONDS : GATE_OPEN_SECONDS);
+    if (prev == DOOR_CLOSING && wingSession && wingPos > 0) {
+      // A leaf opened partway: its closing time from there is known
+      float closed = state == DOOR_OPENING ? moved - REVERSE_LAG_S : moved;
+      if (closed > 0) pos -= wingPos * closed / wingCloseS;
+    } else if (prev == DOOR_CLOSING) {
+      pos *= 1 - moved / closeSeconds(pos, GATE_CLOSE_SECONDS);
+    }
     if (pos > 0.97f) pos = 0.97f;
     if (pos < 0.03f) pos = 0.03f;
     if (state == DOOR_OPEN) pos = 1;
@@ -688,6 +717,15 @@ struct GarageDoor : Service::GarageDoorOpener {
       }
     }
     if (state == DOOR_OPENING) openedFrom = prev;
+    if (state == DOOR_OPENING) moveLead = prev == DOOR_CLOSING ? OPEN_LEAD_S : 0;
+    // One wing: remember where it stands for the pause, and learn how long
+    // an undisturbed closing from there takes
+    if (state == DOOR_STOPPED && wingPause && !wingHeld) wingPos = pos;
+    if (state == DOOR_CLOSING) wingCloseFull = wingSession && prev == DOOR_STOPPED && fabsf(pos - wingPos) < 0.02f;
+    if (state == DOOR_CLOSED && prev == DOOR_CLOSING && wingCloseFull && moved > 10 && moved < 45) {
+      wingCloseS = 0.7f * wingCloseS + 0.3f * moved;
+      diagLog("One wing closed in %.1f s (typical %.1f s)", moved, wingCloseS);
+    }
     // Fully open, or stopped while opening: the position is known well enough
     // to tell how long the closing must take
     if (state == DOOR_CLOSING) closeJudged = prev == DOOR_OPEN || (prev == DOOR_STOPPED && lastDir == DOOR_OPENING);

@@ -10,7 +10,7 @@
 //   2.0.0  two relays: step-by-step (open/stop/close) and AUX (one wing)
 //   2.1.0  one wing opens partway and is closed again; stuck-open detection
 //   2.1.1  one wing opens for 10 s; version number
-//   2.2.0  a partway-open wing that re-opens (photocell) is stopped, not opened fully
+//   2.2.0  a partway-open wing that re-opens (photocell) goes back to its partway position, not fully open
 
 #pragma once
 

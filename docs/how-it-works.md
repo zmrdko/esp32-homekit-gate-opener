@@ -109,9 +109,13 @@ open stop. It then stands "Open" in the Home app, and after `WING_PAUSE_SECONDS`
 (40 s) the firmware closes it again. A tap in between takes over.
 
 If the photocell trips while that leaf is closing, the controller turns it around
-and would open it all the way. The firmware stops it about two seconds into the
-re-opening and starts the pause again, so the leaf stays partway open and is closed
-on the next try. With
+and would open it all the way. The firmware lets it open back to where it stood
+during the pause, stops it there and starts the pause again. How far the leaf had
+closed is estimated from the time: closing from the pause position takes about
+25 s (`WING_CLOSE_SECONDS`, refined from real closings while the device runs), so
+a leaf that closed for half of that needs half of its opening time to get back.
+The stop is never sent in the first 1.2 s of a re-opening, because the controller's
+own one-second reversal after a jam must not be answered with a pulse. With
 `WING_OPEN_SECONDS` set to 0 the leaf opens fully and the gate's own timer closes it.
 
 With one leaf fully open, a step-by-step pulse would open the other leaf. A close
@@ -220,6 +224,7 @@ All in `door.h`:
 | `AUTO_CLOSE_WARN_MS` | 60000 | Still stopped this long after that raises "Still open" |
 | `WING_OPEN_SECONDS` | 10 | One wing from Apple Home is stopped after this long; 0 = open fully |
 | `WING_PAUSE_SECONDS` | 40 | A leaf stopped like that is closed again after this long |
+| `WING_CLOSE_SECONDS` | 25 | Closing time of that leaf from its pause position, used to estimate how far it has closed |
 | `JAM_CLOSE_SHARE` | 0.4 | A closing that ends "closed" in less than this share of its expected time is a jam |
 | `CLOSE_PART_RATE` | 6.5 | Shape of the closing-time model |
 | `GATE_OPEN_SECONDS` etc. | measured | Travel times for the position estimate, and defaults for the page's countdown |
