@@ -47,6 +47,11 @@
 // the closing to the gate's own timer.
 #define WING_OPEN_SECONDS  10
 #define WING_PAUSE_SECONDS 40   // a leaf stopped like that is closed again after this long
+// When such a leaf is closing and the photocell trips, the controller would
+// open it all the way. It is stopped instead, once the re-opening has lasted
+// this long (the controller's own 1 s reversal after a jam must not be met
+// with a pulse), and the pause starts again.
+#define WING_RESTOP_MS   1200
 
 // A closing that ends with the "closed" signal after less than this share of
 // its expected time did not close the gate: the controller gave up.
@@ -115,6 +120,9 @@ struct GarageDoor : Service::GarageDoorOpener {
   bool wingPause = false;            // the leaf stands partway on purpose and is closed after the pause
   int openedFrom = DOOR_CLOSED;      // state before the current/last opening
   bool closeJudged = false;          // the closing in progress started from a well-known position
+  bool wingSession = false;          // one wing was opened partway from here and has not been closed since
+  bool wingRestop = false;           // that leaf is re-opening by itself and will be stopped
+  bool wingHeld = false;             // the stop in progress is such a stop
   int lastDir = DOOR_OPENING;        // direction of the last movement: the next pulse reverses it
 
   // Request being carried out: pulses are sent one at a time, each followed
@@ -443,7 +451,17 @@ struct GarageDoor : Service::GarageDoorOpener {
         millis() - sensedSince >= WING_OPEN_SECONDS * 1000UL) {
       wingTimed = false;
       wingPause = true;
+      wingSession = true;
       diagLog("One wing open for %d s - stopping it there", WING_OPEN_SECONDS);
+      startGoal(GOAL_STOP, true);
+    }
+    // The leaf was closing and the controller turned it around (photocell):
+    // stop it so it does not open all the way, and start the pause again
+    if (wingRestop && sensed == DOOR_OPENING && millis() - sensedSince >= WING_RESTOP_MS &&
+        millis() - lastEdgeTime < 600) {
+      wingRestop = false;
+      wingPause = wingHeld = true;
+      diagLog("One wing is re-opening - stopping it, it will be closed again after the pause");
       startGoal(GOAL_STOP, true);
     }
     // ...and after the pause it is closed again
@@ -508,7 +526,8 @@ struct GarageDoor : Service::GarageDoorOpener {
         float reached = pos + moved / (oneWing ? GATE_WING_SECONDS : GATE_OPEN_SECONDS);
         bool own = ownPulseInMove();
         if (reached < (own ? 0.97f : FULL_OPEN_POS)) {
-          setSensed(DOOR_STOPPED, wingPause ? "one wing, far enough to walk through" :
+          setSensed(DOOR_STOPPED, wingPause && wingHeld ? "one wing, kept from opening all the way" :
+                                  wingPause ? "one wing, far enough to walk through" :
                                   own ? "by Apple Home, while opening" : "by remote control, while opening");
         } else {
           setSensed(DOOR_OPEN, oneWing ? "one wing" : "steady LOW");
@@ -607,6 +626,8 @@ struct GarageDoor : Service::GarageDoorOpener {
       if (counted) diagLog("Source: %s (%s)", own ? "APPLE HOME" : "REMOTE", detail);
       setSensed(DOOR_OPENING, detail);
       if (secondWing) pos = 0.1f;   // the estimate follows the wing that is further from open
+      if (secondWing) wingSession = false;
+      if (prev == DOOR_CLOSING && wingSession && oneWing) wingRestop = true;   // see loop()
       if (counted) statsCountOpening(own ? SRC_HOME : SRC_REMOTE);
     } else if (prev == DOOR_OPENING) {
       // Opening, then closing without a stop in between: no command does
@@ -672,6 +693,9 @@ struct GarageDoor : Service::GarageDoorOpener {
     if (state == DOOR_CLOSING) closeJudged = prev == DOOR_OPEN || (prev == DOOR_STOPPED && lastDir == DOOR_OPENING);
     if (state != DOOR_OPENING) wingTimed = false;
     if (state != DOOR_STOPPED) wingPause = false;
+    if (state != DOOR_OPENING) wingRestop = false;
+    if (!moving(state)) wingHeld = false;
+    if (state == DOOR_CLOSED || state == DOOR_OPEN) wingSession = false;
 
     sensed = state;
     sensedChangedAt = now;

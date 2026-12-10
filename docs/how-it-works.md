@@ -106,7 +106,12 @@ resting one.
 The leaf is not opened all the way. After `WING_OPEN_SECONDS` (10 s) of opening the
 firmware stops it, which is enough to walk through and keeps the leaf away from its
 open stop. It then stands "Open" in the Home app, and after `WING_PAUSE_SECONDS`
-(40 s) the firmware closes it again. A tap in between takes over. With
+(40 s) the firmware closes it again. A tap in between takes over.
+
+If the photocell trips while that leaf is closing, the controller turns it around
+and would open it all the way. The firmware stops it about two seconds into the
+re-opening and starts the pause again, so the leaf stays partway open and is closed
+on the next try. With
 `WING_OPEN_SECONDS` set to 0 the leaf opens fully and the gate's own timer closes it.
 
 With one leaf fully open, a step-by-step pulse would open the other leaf. A close
