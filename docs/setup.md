@@ -51,8 +51,8 @@ Both are handled by HomeSpan:
 3. In the Home app, add an accessory and enter the setup code. Unless you changed
    it with the `S` command, it is HomeSpan's default, `466-37-726`.
 
-The accessory shows up as "Nice Garage Door Opener" with two tiles: the garage
-door and a switch named "One wing". The network host name is `MyGarage2`. The
+The accessory shows up as "Nice Garage Door Opener" with three tiles: the garage
+door, a switch named "One wing" and a second garage door named "One wing gate". The network host name is `MyGarage2`. The
 names are set in `homeSpan.begin(...)` and where the accessory is defined in the sketch.
 
 See the [HomeSpan documentation](https://github.com/HomeSpan/HomeSpan/blob/master/docs/CLI.md)

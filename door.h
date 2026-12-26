@@ -45,17 +45,18 @@
 // opening, which is enough to walk through and keeps it away from its open
 // stop (where it sometimes jams). 0 = open the leaf all the way and leave
 // the closing to the gate's own timer.
-#define WING_OPEN_SECONDS  10
+#define WING_OPEN_SECONDS   6
 #define WING_PAUSE_SECONDS 40   // a leaf stopped like that is closed again after this long
 // When such a leaf is closing and the photocell trips, the controller would
 // open it all the way. It is stopped where it stood during the pause instead,
 // and the pause starts again. How far it had closed is estimated from the
 // time: closing from the pause position takes WING_CLOSE_SECONDS (measured
-// with a 10 s opening: 23.6 to 25.7 s; refined from real closings while the
-// device runs). The stop is never sent before WING_RESTOP_MS of re-opening,
+// with a 10 s opening: 23.6 to 25.7 s, with a 15 s opening: 31 s; the value
+// for 6 s is extrapolated from those and refined from real closings while
+// the device runs). The stop is never sent before WING_RESTOP_MS of re-opening,
 // because the controller's own 1 s reversal after a jam must not be met
 // with a pulse.
-#define WING_CLOSE_SECONDS 25.0
+#define WING_CLOSE_SECONDS 20.0
 #define WING_RESTOP_MS   1200
 // Measured delays: a reversal is recognised this long after the closing
 // really ended / after the opening really began, and a stop pulse takes
@@ -95,6 +96,15 @@ struct GarageDoor : Service::GarageDoorOpener {
   SpanCharacteristic *targetDoorState;
   SpanCharacteristic *obstructionDetected;
 
+  // Second tile ("One wing", see tiles.h). An opening of one wing started
+  // from this device is reported there and this tile stays "closed"; every
+  // other movement is reported here and that tile stays "closed".
+  SpanCharacteristic *wingCurrent = nullptr;
+  SpanCharacteristic *wingTarget = nullptr;
+  SpanCharacteristic *wingObstruction = nullptr;
+  int shownState = DOOR_CLOSED;      // what the gate is shown as doing, on whichever tile
+  int shownTarget = TARGET_CLOSED;
+
   int relayPin;                  // STEP BY STEP
   int auxPin;                    // AUX: one wing
   int sensorPin;
@@ -105,6 +115,7 @@ struct GarageDoor : Service::GarageDoorOpener {
   int level;                     // debounced level
   unsigned long lastEdgeTime;    // when the debounced level last changed
   unsigned long burstStart = 0;  // first edge after the last rest
+  bool restDeclared = false;     // a movement just came to rest: the next edge starts a new burst
 
   // Pulse classification
   int lastClass = -1;            // DOOR_OPENING / DOOR_CLOSING of the last pulse, -1 = neither
@@ -217,6 +228,8 @@ struct GarageDoor : Service::GarageDoorOpener {
     targetDoorState = new Characteristic::TargetDoorState(sensed == DOOR_CLOSED ? TARGET_CLOSED : TARGET_OPEN);
     obstructionDetected = new Characteristic::ObstructionDetected(false);
 
+    shownState = sensed;
+    shownTarget = sensed == DOOR_CLOSED ? TARGET_CLOSED : TARGET_OPEN;
     stateSince = sensedSince = sensedChangedAt = millis();
     diagLog("Initial state: %s (sensor %s%s)", doorStateName(sensed), level == HIGH ? "HIGH" : "LOW",
             wasStopped ? ", was stopped before the restart" : "");
@@ -231,7 +244,7 @@ struct GarageDoor : Service::GarageDoorOpener {
 
   // Expected duration of the movement shown right now, 0 when at rest
   float moveSeconds(float fullOpen, float fullClose) {
-    int shown = currentDoorState->getVal();
+    int shown = shownState;
     if (shown == DOOR_OPENING && wingTimed && oneWing) return WING_OPEN_SECONDS + 1;   // the stop takes about 1 s
     if (shown == DOOR_OPENING) return (1 - pos) * (oneWing ? GATE_WING_SECONDS : fullOpen);
     if (shown == DOOR_OPENING && wingRestop) return (wingPos - pos) * GATE_WING_SECONDS;
@@ -301,6 +314,19 @@ struct GarageDoor : Service::GarageDoorOpener {
     if (!targetDoorState->updated()) return true;
     bool wantOpen = targetDoorState->getNewVal() == TARGET_OPEN;
     int wanted = wantOpen ? GOAL_OPEN : GOAL_CLOSE;
+
+    // One wing is in use and shown on its own tile; this tile shows "closed"
+    if (oneWing && wingCurrent) {
+      if (wantOpen && goal == GOAL_OPEN && goalPulses == 0) {
+        // Both tiles asked to open at once (Siri, a scene): the whole gate wins
+        diagLog("HomeKit: gate and one wing requested together - opening the whole gate");
+        oneWing = wingTimed = false;
+        goalAux = false;
+      } else {
+        diagLog("HomeKit: gate tile tapped while one wing is in use - ignored, use the One wing tile");
+      }
+      return true;   // publish() puts the tile back
+    }
 
     // A tap takes over from anything automatic
     autoClosing = wingClosing = false;
@@ -372,6 +398,29 @@ struct GarageDoor : Service::GarageDoorOpener {
       startGoal(open ? GOAL_OPEN : GOAL_CLOSE, true);
     }
   }
+
+  // "One wing" garage door tile: the same input, but the tile says what is
+  // wanted, so a request that makes no sense is dropped and no pulse goes out.
+  void requestWing(bool wantOpen) {
+    if (goal != GOAL_NONE && goalReached()) endGoal();
+    if (!oneWing && (sensed != DOOR_CLOSED || goal != GOAL_NONE)) {
+      // The whole gate is in use: a pulse here would stop or close it
+      diagLog("HomeKit: one wing %s requested while the whole gate is in use - ignored", wantOpen ? "open" : "close");
+      return;
+    }
+    if (goal == (wantOpen ? GOAL_OPEN : GOAL_CLOSE)) {
+      diagLog("HomeKit: one wing %s requested again - already working on it", wantOpen ? "open" : "close");
+      return;
+    }
+    if (wantOpen ? (sensed == DOOR_OPEN || sensed == DOOR_OPENING || pausing())
+                 : (sensed == DOOR_CLOSED || sensed == DOOR_CLOSING)) {
+      diagLog("HomeKit: one wing %s requested, already %s - no pulse", wantOpen ? "open" : "close",
+              doorStateName(shownState));
+      return;
+    }
+    requestOneWing();
+  }
+
   // Sends the next pulse of a request, or ends it
   void runGoal(unsigned long now) {
     if (goal == GOAL_NONE) return;
@@ -525,8 +574,8 @@ struct GarageDoor : Service::GarageDoorOpener {
     // A leaf opened partway on purpose is simply "open"
     if (pausing()) shown = DOOR_OPEN;
 
-    if (currentDoorState->getVal() != shown) {
-      currentDoorState->setVal(shown);
+    if (shownState != shown) {
+      shownState = shown;
       stateSince = millis();
     }
     // A stopped gate shows the target its last movement had, so the next tap
@@ -537,8 +586,20 @@ struct GarageDoor : Service::GarageDoorOpener {
     // The Home app has no wording for a stopped door and shows it as open,
     // so a gate standing partway is flagged as "obstructed", like a warning.
     bool obstructed = warning != WARN_NONE || shown == DOOR_STOPPED;
-    if (obstructionDetected->getVal() != obstructed) obstructionDetected->setVal(obstructed);
-    if (targetDoorState->getVal() != target) targetDoorState->setVal(target);
+    shownTarget = target;
+
+    // The tile that owns the movement shows it, the other one shows "closed"
+    bool onWing = oneWing && wingCurrent;
+    show(currentDoorState, onWing ? DOOR_CLOSED : shown);
+    show(obstructionDetected, onWing ? 0 : obstructed);
+    show(targetDoorState, onWing ? TARGET_CLOSED : target);
+    show(wingCurrent, onWing ? shown : DOOR_CLOSED);
+    show(wingObstruction, onWing ? obstructed : 0);
+    show(wingTarget, onWing ? target : TARGET_CLOSED);
+  }
+
+  static void show(SpanCharacteristic *c, int value) {
+    if (c && c->getVal() != value) c->setVal(value);
   }
 
   // The signal has been steady for STEADY_MS
@@ -595,7 +656,13 @@ struct GarageDoor : Service::GarageDoorOpener {
     lastEdgeTime = edgeTime;
 
     // First edge after rest: the interval is the resting time, not a pulse
-    if (interval > STEADY_MS) {
+    // ...also when the rest was declared a moment before this edge got
+    // through the debounce: the interval is then just under STEADY_MS, and
+    // without this the next movement would be timed from the start of the
+    // previous one (seen: a remote opening 1.5 s after a closing counted as
+    // 36.7 s long, so a gate stopped partway was shown as fully open)
+    if (interval > STEADY_MS || restDeclared) {
+      restDeclared = false;
       burstStart = edgeTime;
       standbyNoted = false;
       return;
@@ -735,6 +802,7 @@ struct GarageDoor : Service::GarageDoorOpener {
     if (!moving(state)) wingHeld = false;
     if (state == DOOR_CLOSED || state == DOOR_OPEN) wingSession = false;
 
+    if (cameToRest) restDeclared = true;
     sensed = state;
     sensedChangedAt = now;
     if (moving(state)) lastDir = state;

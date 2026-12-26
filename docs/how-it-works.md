@@ -96,14 +96,33 @@ A tap that arrives before the gate has reacted to the previous one is remembered
 and sent as a stop as soon as the gate moves. A repeated identical request is
 ignored, because the Home app can send the same request twice.
 
-### The One wing tile
+### The One wing tiles
 
-A second tile, a switch that turns itself off after a second, pulses the AUX input.
-From a closed gate that opens one leaf. In every other state the controller treats
-AUX like step-by-step, so the tile stops a moving gate and closes or re-opens a
-resting one.
+Two more tiles pulse the AUX input. From a closed gate that opens one leaf. In
+every other state the controller treats AUX like step-by-step, so a pulse stops a
+moving gate and closes or re-opens a resting one.
 
-The leaf is not opened all the way. After `WING_OPEN_SECONDS` (10 s) of opening the
+- **One wing** is a switch that turns itself off after a second. Every tap is one
+  pulse. A switch works from a locked phone and in automations without
+  confirmation, but it has no state, is not offered in CarPlay and cannot be
+  shared with guests of the home.
+- **One wing gate** is a second garage door tile. It appears in CarPlay, can be
+  shared with guests and, like every garage door in Apple Home, needs an unlocked
+  phone.
+
+Each garage door tile reports only its own kind of opening. One leaf opened from
+this device, by either One wing tile, is shown on *One wing gate*, and the main
+tile stays "Closed". Everything else is shown on the main tile and *One wing gate*
+stays "Closed": the whole gate, and every opening by remote control, because the
+signal does not tell which remote button was pressed. If the second leaf is opened
+while one is open, the state moves over to the main tile.
+
+A garage door tile says whether open or close is wanted, so requests that make no
+sense send no pulse: a tap on the main tile while one leaf is in use, a tap on
+*One wing gate* while the whole gate is in use, and a repeated request. When both
+tiles are asked to open at once (Siri, a scene), the whole gate opens.
+
+The leaf is not opened all the way. After `WING_OPEN_SECONDS` (6 s) of opening the
 firmware stops it, which is enough to walk through and keeps the leaf away from its
 open stop. It then stands "Open" in the Home app, and after `WING_PAUSE_SECONDS`
 (40 s) the firmware closes it again. A tap in between takes over.
@@ -112,14 +131,14 @@ If the photocell trips while that leaf is closing, the controller turns it aroun
 and would open it all the way. The firmware lets it open back to where it stood
 during the pause, stops it there and starts the pause again. How far the leaf had
 closed is estimated from the time: closing from the pause position takes about
-25 s (`WING_CLOSE_SECONDS`, refined from real closings while the device runs), so
+20 s (`WING_CLOSE_SECONDS`, refined from real closings while the device runs), so
 a leaf that closed for half of that needs half of its opening time to get back.
 The stop is never sent in the first 1.2 s of a re-opening, because the controller's
 own one-second reversal after a jam must not be answered with a pulse. With
 `WING_OPEN_SECONDS` set to 0 the leaf opens fully and the gate's own timer closes it.
 
-With one leaf fully open, a step-by-step pulse would open the other leaf. A close
-request from the main tile therefore sends its first pulse to AUX in that case.
+With one leaf fully open, a step-by-step pulse would open the other leaf, so that
+leaf is closed with a pulse on AUX.
 
 ### Stopped gates
 
@@ -222,9 +241,9 @@ All in `door.h`:
 | `STUCK_OPEN_MS` | 300000 | Open this long raises "Still open" |
 | `AUTO_CLOSE_STOPPED_MS` | 300000 | Stopped this long: the device closes the gate |
 | `AUTO_CLOSE_WARN_MS` | 60000 | Still stopped this long after that raises "Still open" |
-| `WING_OPEN_SECONDS` | 10 | One wing from Apple Home is stopped after this long; 0 = open fully |
+| `WING_OPEN_SECONDS` | 6 | One wing from Apple Home is stopped after this long; 0 = open fully |
 | `WING_PAUSE_SECONDS` | 40 | A leaf stopped like that is closed again after this long |
-| `WING_CLOSE_SECONDS` | 25 | Closing time of that leaf from its pause position, used to estimate how far it has closed |
+| `WING_CLOSE_SECONDS` | 20 | Closing time of that leaf from its pause position, used to estimate how far it has closed |
 | `JAM_CLOSE_SHARE` | 0.4 | A closing that ends "closed" in less than this share of its expected time is a jam |
 | `CLOSE_PART_RATE` | 6.5 | Shape of the closing-time model |
 | `GATE_OPEN_SECONDS` etc. | measured | Travel times for the position estimate, and defaults for the page's countdown |

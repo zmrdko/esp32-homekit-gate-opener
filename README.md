@@ -27,8 +27,10 @@ behaviour measured on that gate. Other gates will need the pulse lengths adjuste
 - Appears in Apple Home as a garage door: Open, Opening, Closed, Closing, Stopped.
 - The tile works like the gate's own step-by-step button: a tap opens or closes the
   gate, and a tap while it is moving stops it.
-- A second tile, *One wing*, opens one leaf far enough to walk through, closes it again
-  after a pause, and stops or closes the gate the same way.
+- *One wing* opens one leaf far enough to walk through and closes it again after a
+  pause. It comes twice: as a switch (works from a locked phone) and as a second
+  garage door tile, *One wing gate* (shows its state, appears in CarPlay, can be
+  shared with guests).
 - Shows *Opening* or *Closing* the moment you tap, then verifies it against the gate's
   real signal. If the gate does not respond within 5 seconds, the state goes back to
   what the sensor shows.
@@ -89,7 +91,7 @@ Step-by-step instructions, including prebuilt firmware and updates over Wi-Fi, a
 |---|---|
 | `homespan_garaz.ino` | Sketch: HomeSpan setup, accessory definition |
 | `door.h` | Door logic (the HomeKit garage door service) |
-| `tiles.h` | The *One wing* tile |
+| `tiles.h` | The two *One wing* tiles |
 | `version.h` | Firmware version number and its history |
 | `diag.h` | Signal capture, log, history, flash storage, web server |
 | `stats.h` | Usage counters and measured travel times |

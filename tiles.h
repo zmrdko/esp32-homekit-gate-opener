@@ -1,5 +1,9 @@
-// Extra tile in Apple Home: a momentary switch that opens one wing of the
-// gate and switches itself off again.
+// Extra tiles in Apple Home for one wing of the gate:
+//   GateTile  a momentary switch that sends one pulse and switches itself
+//             off again. Works from a locked phone and in automations.
+//   WingDoor  a garage door tile, so one wing also appears in CarPlay and
+//             shows what it is doing. Like every garage door in Apple Home
+//             it needs an unlocked phone.
 
 #pragma once
 
@@ -31,5 +35,25 @@ struct GateTile : Service::Switch {
       active = false;
       on->setVal(false);
     }
+  }
+};
+
+// The state of this tile is written by GarageDoor::publish()
+struct WingDoor : Service::GarageDoorOpener {
+  GarageDoor *door;
+  SpanCharacteristic *target;
+
+  WingDoor(GarageDoor *door, const char *label) : Service::GarageDoorOpener() {
+    this->door = door;
+    new Characteristic::Name(label);
+    new Characteristic::ConfiguredName(label);
+    door->wingCurrent = new Characteristic::CurrentDoorState(DOOR_CLOSED);
+    door->wingTarget = target = new Characteristic::TargetDoorState(TARGET_CLOSED);
+    door->wingObstruction = new Characteristic::ObstructionDetected(false);
+  }
+
+  boolean update() {
+    if (target->updated()) door->requestWing(target->getNewVal() == TARGET_OPEN);
+    return true;
   }
 };

@@ -54,8 +54,8 @@ void doorStatusJson(String &out) {
   snprintf(buf, sizeof(buf),
            "\"state\":\"%s\",\"target\":\"%s\",\"stateAge\":%.1f,\"relayAge\":%.1f,"
            "\"tOpen\":%.1f,\"tClose\":%.1f,\"tAuto\":%.1f,\"tAutoPulse\":%.1f,\"pos\":%.2f,\"to\":%.2f,\"need\":%.1f,\"wing\":%d,\"warn\":\"%s\"",
-           doorStateName(garageDoor->currentDoorState->getVal()),
-           garageDoor->targetDoorState->getVal() == TARGET_OPEN ? "OPEN" : "CLOSED",
+           doorStateName(garageDoor->shownState),
+           garageDoor->shownTarget == TARGET_OPEN ? "OPEN" : "CLOSED",
            (now - garageDoor->stateSince) / 1000.0,
            -1.0,   // a pulse no longer restarts the auto-close timer
            statsTravel(0, GATE_OPEN_SECONDS), statsTravel(1, GATE_CLOSE_SECONDS),
@@ -135,8 +135,10 @@ void setup() {
     // Add the garage door service
     garageDoor = new GarageDoor(RELAY_PIN, RELAY2_PIN, SENSOR_PIN);
 
-    // Extra tile: open one wing
+    // Extra tiles for one wing: the switch (kept first, so it stays the
+    // tile it was) and a garage door tile, which also shows up in CarPlay
     new GateTile(garageDoor, "One wing");
+    new WingDoor(garageDoor, "One wing gate");
 
   // Sensor diagnostics (pin is configured by GarageDoor above)
   diagDoorJsonFn = doorStatusJson;
